@@ -101,7 +101,7 @@ const POINT_TYPES = {
   challenge: { cn: "挑战点", en: "CHALLENGE", coins: 80, desc: "路上打滑风险高，通常要换对配件" },
 };
 
-// 三个区域，每区一座极光信标。信标的位置等阶段 2 放进世界里时再填。
+// 三个区域，每区一座极光信标。另两个区的信标等阶段 4 随地形一起放。
 const REGIONS = [
   { id: "tundra", cn: "冰原冻河", en: "FROZEN TUNDRA" },
   { id: "glacier", cn: "山地冰川", en: "GLACIER" },
@@ -110,14 +110,14 @@ const REGIONS = [
 const REGION_BY_ID = Object.fromEntries(REGIONS.map((region) => [region.id, region]));
 
 const BEACONS = [
-  { id: "beacon-tundra", region: "tundra", cn: "冰原信标", x: null, z: null },
-  { id: "beacon-glacier", region: "glacier", cn: "冰川信标", x: null, z: null },
-  { id: "beacon-plains", region: "plains", cn: "平原信标", x: null, z: null },
+  { id: "beacon-tundra", region: "tundra", cn: "冰原信标", en: "TUNDRA BEACON", x: -40, z: 520 },
+  { id: "beacon-glacier", region: "glacier", cn: "冰川信标", en: null, x: null, z: null },
+  { id: "beacon-plains", region: "plains", cn: "平原信标", en: null, x: null, z: null },
 ];
 const BEACON_BY_ID = Object.fromEntries(BEACONS.map((beacon) => [beacon.id, beacon]));
 
-// 打卡点。冰原冻河先放原版六处地标（位置沿用原版），其余等阶段 2 设计。
-// landmark：对应的原版地标编号；phase2 放进世界里时会用它。
+// 打卡点。坐标：+z 北、−x 东。
+// landmark：对应的原版地标编号，朝向和「到了」的范围沿用原版的 landmarks 表；没有的是阶段 2 新加的，摆在 213 里。
 const CHECK_POINTS = [
   {
     id: "ridge",
@@ -129,7 +129,18 @@ const CHECK_POINTS = [
     x: -52,
     z: 185,
   },
+  { id: "lake", region: "tundra", type: "scenic", cn: "镜湖", en: "MIRROR LAKE", landmark: null, x: -470, z: 210 },
   { id: "blueice", region: "tundra", type: "scenic", cn: "蓝冰", en: "BLUE ICE", landmark: "blueice", x: 116, z: 392 },
+  {
+    id: "convoy",
+    region: "tundra",
+    type: "ruin",
+    cn: "搁浅车队",
+    en: "STRANDED CONVOY",
+    landmark: null,
+    x: 520,
+    z: 380,
+  },
   { id: "wreck", region: "tundra", type: "ruin", cn: "冻船", en: "THE WRECK", landmark: "wreck", x: 236, z: 722 },
   { id: "camp", region: "tundra", type: "ruin", cn: "极地营地", en: "BASE CAMP", landmark: "camp", x: 28, z: 1012 },
   {

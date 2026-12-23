@@ -29,6 +29,11 @@ const list = [
   { file: '210-hud-draw.js', from: 398, to: 402, kind: 'game', title: '罗盘、小地图与速度表绘制' },
   { file: '211-progression.js', kind: 'new', title: '进度规则：打卡、信标、金币、配件、成就' },
   { file: '212-save-system.js', kind: 'new', title: '进度与存档：数据、本地服务对接、自动保存' },
+  { file: '213-map-data.js', kind: 'new', title: '地图数据：区域、道路、障碍、点位摆放' },
+  { file: '214-pathfinding.js', kind: 'new', title: '可通行网格与 A* 寻路' },
+  { file: '215-exploration.js', kind: 'new', title: '探索：信标、新打卡点、电线杆、障碍、打卡触发、点亮仪式' },
+  { file: '216-map-ui.js', kind: 'new', title: '地图与导航界面：全屏地图、雷达、目标卡、金币' },
+  { file: '217-save-menu.js', kind: 'new', title: '存档菜单：三个存档位、导入导出、重新开始' },
   { file: '220-main-loop-and-debug.js', from: 402, to: 407, kind: 'game', title: '主循环、镜头光晕、调试接口、启动' },
 ];
 

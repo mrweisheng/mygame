@@ -51,12 +51,11 @@ const run = (seed, ids) => {
   for (const id of ids) if (checkIn(progress, id).events.some((e) => e.type === 'part')) unlocked++;
   return { unlocked, rng: progress.rng, owned: progress.parts.owned.slice() };
 };
-const allIds = tundraPoints.concat(tundraPoints.map((id) => id)); // 12 次打卡尝试，实际只有 6 次有效
 const a = run(42, tundraPoints);
 const b = run(42, tundraPoints);
 check('配件解锁：同样的种子、同样的操作，结果一样', a.unlocked === b.unlocked && a.rng === b.rng && a.owned.join() === b.owned.join());
 const stats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((seed) => run(seed, tundraPoints).unlocked);
-check('配件解锁：20% 概率，10 个种子 × 6 次打卡，总数在合理范围内', stats.reduce((x, y) => x + y, 0) >= 3 && stats.reduce((x, y) => x + y, 0) <= 25, stats);
+check('配件解锁：20% 概率，10 个种子 × 8 次打卡，总数在合理范围内', stats.reduce((x, y) => x + y, 0) >= 5 && stats.reduce((x, y) => x + y, 0) <= 30, stats);
 check('配件解锁：解锁的是原来没有的配件', a.owned.every((id, i, arr) => arr.indexOf(id) === i && id in PART_BY_ID) && a.owned.includes('at'));
 
 // ---- 信标 ----
@@ -73,8 +72,8 @@ p = createProgress(7);
 const before = p.coins;
 const ledger = [];
 for (const id of tundraPoints) ledger.push(...checkIn(p, id).events);
-check('冰原六个点打齐：区域集齐奖励 150', p.regionsComplete.join() === 'tundra' && ledger.some((e) => e.type === 'region-complete' && e.cn === '冰原冻河'));
-check('冰原六个点打齐：拿到「冰原通」「无处不到」「废墟巡礼」', ['region-tundra', 'all-points', 'ruin-3'].every((id) => p.achievements.includes(id)), p.achievements);
+check('冰原八个点打齐：区域集齐奖励 150', p.regionsComplete.join() === 'tundra' && ledger.some((e) => e.type === 'region-complete' && e.cn === '冰原冻河'));
+check('冰原八个点打齐：拿到「冰原通」「无处不到」「废墟巡礼」', ['region-tundra', 'all-points', 'ruin-3'].every((id) => p.achievements.includes(id)), p.achievements);
 check('成就在打卡时就已结算，再查一遍没有新的', evaluateAchievements(p).length === 0);
 const spent = ledger.filter((e) => e.type === 'buy').reduce((sum, e) => sum + e.price, 0);
 const earned = ledger.filter((e) => e.type === 'coins').reduce((sum, e) => sum + e.amount, 0);

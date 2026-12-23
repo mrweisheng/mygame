@@ -58,14 +58,21 @@ const save = (extra = {}) => ({ version: 1, updatedAt: 1, coins: 7, landmarks: [
   const backups = () => fs.readdirSync(path.join(savesDir, "backups"));
   res = await json("PUT", "/api/saves/1", save({ coins: 8 }));
   const afterFirst = backups().filter((n) => n.startsWith("slot-1-")).length;
-  res = await json("PUT", "/api/saves/1", save({ coins: 9 }));
+  res = await json("PUT", "/api/saves/1", save({ coins: 9, beacons: ["beacon-tundra"], checkIns: ["lake", "wreck"] }));
   const afterSecond = backups().filter((n) => n.startsWith("slot-1-")).length;
   check("覆盖前自动备份，间隔太短时不重复留", afterFirst === 1 && afterSecond === 1, `第一次 ${afterFirst} 份，第二次 ${afterSecond} 份`);
   const backupData = JSON.parse(fs.readFileSync(path.join(savesDir, "backups", backups().find((n) => n.startsWith("slot-1-"))), "utf8"));
   check("备份里是被覆盖之前的那一份", backupData.coins === 7);
 
   res = await json("GET", "/api/saves");
-  check("列表里能看到存档位 1 的摘要", res.data.slots[0].exists && res.data.slots[0].summary.coins === 9 && res.data.slots[0].summary.landmarks === 1);
+  check(
+    "列表里能看到存档位 1 的摘要（金币、地标、信标、打卡）",
+    res.data.slots[0].exists &&
+      res.data.slots[0].summary.coins === 9 &&
+      res.data.slots[0].summary.landmarks === 1 &&
+      res.data.slots[0].summary.beacons === 1 &&
+      res.data.slots[0].summary.checkIns === 2
+  );
 
   // 拒绝不合法的请求
   res = await json("PUT", "/api/saves/1", save(), { "Content-Type": "text/plain" });

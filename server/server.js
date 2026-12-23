@@ -114,6 +114,8 @@ function listSaves(savesDir) {
         distance: save.distance ?? 0,
         coins: save.coins ?? 0,
         landmarks: Array.isArray(save.landmarks) ? save.landmarks.length : 0,
+        beacons: Array.isArray(save.beacons) ? save.beacons.length : 0,
+        checkIns: Array.isArray(save.checkIns) ? save.checkIns.length : 0,
       };
     } catch {}
     slots.push({ slot, exists: true, summary });

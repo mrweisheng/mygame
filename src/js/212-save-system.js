@@ -17,7 +17,10 @@
 const AUTOSAVE_SECONDS = 30; // 行驶中每隔这么久自动存一次
 const CHANGE_SAVE_DELAY = 2; // 有改动后过这么久存一次，把连续的改动合并掉
 const ACHIEVEMENT_CHECK_SECONDS = 5; // 每隔这么久检查一次「里程」这类慢慢涨的成就
-const BROWSER_KEY = "frozen-horizon.save";
+// 浏览器里的存档按存档位分开存。1 号位沿用最早的键，那时候只有它一个，老进度不用搬家。
+function browserSaveKey(slot = saveSystem.slot) {
+  return slot === 1 ? "frozen-horizon.save" : `frozen-horizon.save.${slot}`;
+}
 const CAMERA_IDS = cameraPresets.map((preset) => preset.id);
 
 // 读进来的数据不可信：可能是旧版本、别的文件、手改坏的。
@@ -102,7 +105,7 @@ async function readStoredProgress() {
     return data?.ok ? data.save : null;
   }
   try {
-    return JSON.parse(localStorage.getItem(BROWSER_KEY) || "null");
+    return JSON.parse(localStorage.getItem(browserSaveKey()) || "null");
   } catch {
     return null;
   }
@@ -120,7 +123,7 @@ async function writeStoredProgress(progress, { keepalive = false } = {}) {
     if (!response.ok) throw new Error(`本地服务返回 ${response.status}`);
     return;
   }
-  localStorage.setItem(BROWSER_KEY, JSON.stringify(progress));
+  localStorage.setItem(browserSaveKey(), JSON.stringify(progress));
 }
 
 // 里程、时长这类「一直在涨」的字段同步到进度对象上。收集存档和检查成就之前都要先做这一步。
@@ -330,7 +333,7 @@ async function deleteProgress() {
     const response = await fetch(`api/saves/${saveSystem.slot}`, { method: "DELETE" });
     if (!response.ok) throw new Error(`本地服务返回 ${response.status}`);
   } else {
-    localStorage.removeItem(BROWSER_KEY);
+    localStorage.removeItem(browserSaveKey());
   }
   location.reload();
 }
