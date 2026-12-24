@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
   <meta name="theme-color" content="#0b1218" />
-  <meta name="description" content="白境 FROZEN HORIZON — 一张可以开进去的极地摄影作品。" />
+  <meta name="description" content="白境 FROZEN HORIZON — 极地冰原探索驾驶游戏。" />
   <title>白境 · FROZEN HORIZON</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1820'/%3E%3Cpath d='M32 10l5.5 16.5L54 32l-16.5 5.5L32 54l-5.5-16.5L10 32l16.5-5.5z' fill='%23f1a66d'/%3E%3C/svg%3E" />
   <style>
@@ -25,96 +25,14 @@
           <path d="M40 8L44.5 35.5L72 40L44.5 44.5L40 72L35.5 44.5L8 40L35.5 35.5L40 8Z" fill="currentColor"/>
         </svg>
       </div>
-      <div class="loader-kicker">POLAR IMAGE No. 006</div>
-      <div class="loader-title">正在冲洗底片</div>
-      <div class="loader-en">DEVELOPING THE PHOTOGRAPH</div>
+      <div class="loader-kicker">极地冰原探索驾驶&nbsp;&nbsp;·&nbsp;&nbsp;POLAR EXPEDITION</div>
+      <div class="loader-title">白境</div>
+      <div class="loader-en">FROZEN HORIZON</div>
       <div class="loader-bar"><i id="loaderFill"></i></div>
-      <div class="loader-row"><span id="loaderStatus">正在架设相机</span><span id="loaderPct">00</span></div>
+      <div class="loader-row"><span id="loaderStatus">正在准备冰原</span><span id="loaderPct">00</span></div>
+      <div class="loader-tip">WASD / 方向键 驾驶&nbsp;&nbsp;·&nbsp;&nbsp;Tab 地图&nbsp;&nbsp;·&nbsp;&nbsp;Esc 存档&nbsp;&nbsp;·&nbsp;&nbsp;H 操作说明</div>
     </div>
   </div>
-
-  <!-- ======================= INTRO ======================= -->
-  <section id="intro" aria-label="白境 · 冰原摄影作品">
-    <div class="photo-frame" aria-hidden="true">
-      <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
-    </div>
-
-    <header class="intro-head">
-      <div class="brand">
-        <svg class="brand-star" viewBox="0 0 40 40" fill="none" aria-hidden="true">
-          <circle cx="20" cy="20" r="18.5" stroke="currentColor" stroke-opacity=".45"/>
-          <path d="M20 6l2.6 11.4L34 20l-11.4 2.6L20 34l-2.6-11.4L6 20l11.4-2.6L20 6z" fill="currentColor"/>
-        </svg>
-        <div class="brand-text">
-          <b>SVALBARD EXPEDITION</b>
-          <span>北极影像计划 · 第 06 号</span>
-        </div>
-      </div>
-      <div class="intro-weather">
-        <span class="dot"></span>
-        <span>78°13′N&nbsp;&nbsp;15°39′E</span>
-        <i></i>
-        <span>−23°C</span>
-        <i></i>
-        <span>冰原 · 晴</span>
-      </div>
-    </header>
-
-    <div class="intro-copy">
-      <div class="intro-kicker">
-        <span class="rule"></span>
-        <span>POLAR PHOTOGRAPH&nbsp;&nbsp;/&nbsp;&nbsp;00417</span>
-      </div>
-      <div class="title-lockup">
-        <h1 class="intro-title">白境</h1>
-        <div class="vertical-note"><span>极昼将尽</span><i></i></div>
-        <div class="seal" aria-label="极地影像">
-          <span>极地</span><span>影像</span>
-        </div>
-      </div>
-      <div class="intro-sub">
-        <span class="sub-en">FROZEN HORIZON</span>
-        <span class="sub-line"></span>
-        <span class="sub-cn">斯瓦尔巴群岛 · 北纬 78°</span>
-      </div>
-      <p class="intro-desc">有些风景只能被看见。<br/>有些，必须开进去。</p>
-    </div>
-
-    <div class="enter-area">
-      <button id="enterBtn" class="enter-btn" type="button" aria-label="点击驶入冰原">
-        <span class="enter-ring" aria-hidden="true">
-          <svg viewBox="0 0 64 64" fill="none">
-            <circle cx="32" cy="32" r="31" stroke="currentColor" stroke-opacity=".5"/>
-            <circle class="ring-orbit" cx="32" cy="32" r="24" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="2 5"/>
-            <path d="M27 21.5L41 32L27 42.5V21.5Z" fill="currentColor"/>
-          </svg>
-        </span>
-        <span class="enter-text">
-          <b>点击画面 · 驶入冰原</b>
-          <em>CLICK TO ENTER THE PHOTOGRAPH</em>
-        </span>
-      </button>
-      <div class="enter-hint">点击或将光标移入画面，镜头会带你走进这张照片</div>
-    </div>
-
-    <footer class="intro-foot">
-      <div class="foot-left">
-        <span>CAMERA&nbsp;&nbsp;POLAR 06</span>
-        <i></i>
-        <span>24MM</span>
-        <i></i>
-        <span>f/8</span>
-        <i></i>
-        <span>1/640s</span>
-        <i></i>
-        <span>ISO 100</span>
-      </div>
-      <div class="foot-right">
-        <span class="ping"></span>
-        <span>冰原实景 · 点击后由你驾驶</span>
-      </div>
-    </footer>
-  </section>
 
   <!-- ======================= HUD ======================= -->
   <section id="hud" aria-label="冰原驾驶界面">
@@ -215,7 +133,7 @@
       <i></i>
       <span><kbd>A</kbd><kbd>D</kbd> 转向</span>
       <i></i>
-      <span><kbd>SPACE</kbd> 手刹漂移</span>
+      <span><kbd>Tab</kbd> 地图</span>
       <i></i>
       <span><kbd>C</kbd> 视角</span>
       <i></i>
@@ -266,33 +184,35 @@
     <div class="modal-panel">
       <button class="modal-close" id="helpClose" type="button" aria-label="关闭">×</button>
       <div class="modal-kicker">DRIVER'S MANUAL&nbsp;&nbsp;·&nbsp;&nbsp;冰原驾驶指南</div>
-      <h2 id="helpTitle">走进照片以后</h2>
+      <h2 id="helpTitle">驾驶指南</h2>
       <div class="help-grid">
         <div class="help-col">
           <h3>驾驶</h3>
           <div class="keyrow"><div><kbd>W</kbd> / <kbd>↑</kbd></div><span>油门</span></div>
           <div class="keyrow"><div><kbd>S</kbd> / <kbd>↓</kbd></div><span>刹车 · 倒车</span></div>
           <div class="keyrow"><div><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></div><span>转向</span></div>
-          <div class="keyrow"><div><kbd>空格</kbd></div><span>手刹 · 甩尾</span></div>
-          <div class="keyrow"><div><kbd>R</kbd></div><span>回到最近发现的地标 / 出发点</span></div>
+          <div class="keyrow"><div><kbd>空格</kbd></div><span>手刹（只减速，不甩尾）</span></div>
+          <div class="keyrow"><div><kbd>Q</kbd></div><span>档位：低速 L / 高速 H</span></div>
+          <div class="keyrow"><div><kbd>F</kbd> / <kbd>G</kbd></div><span>按住绞盘收缆 / 断开钢缆</span></div>
+          <div class="keyrow"><div><kbd>R</kbd></div><span>呼救：回最近已点亮信标 / 出发点</span></div>
         </div>
         <div class="help-col">
           <h3>镜头与声音</h3>
           <div class="keyrow"><div><kbd>C</kbd></div><span>切换视角（追尾 / 低机位 / 航拍）</span></div>
-          <div class="keyrow"><div><kbd>鼠标拖动</kbd></div><span>环视越野车</span></div>
+          <div class="keyrow"><div><kbd>鼠标拖动</kbd></div><span>环视（行驶中松开约 3 秒回正）</span></div>
           <div class="keyrow"><div><kbd>滚轮</kbd></div><span>拉近 / 拉远镜头</span></div>
+          <div class="keyrow"><div><kbd>V</kbd></div><span>观景位：等一场日落 / 恢复天气</span></div>
           <div class="keyrow"><div><kbd>P</kbd></div><span>拍下一张照片（PNG）</span></div>
           <div class="keyrow"><div><kbd>L</kbd></div><span>开关车灯</span></div>
           <div class="keyrow"><div><kbd>M</kbd></div><span>声音</span></div>
           <div class="keyrow"><div><kbd>N</kbd></div><span>极夜 · 极光（发现全部六处地标后）</span></div>
         </div>
       </div>
-      <div class="help-tip">冰面很滑。入弯前松一点油门，按住空格，让车尾自己走出去。<br/>手机端：左下转向，右下油门 / 刹车 / 手刹；在地面上拖动可以环视车辆。</div>
+      <div class="help-tip">冰面很滑。陷车前切 L 档轻给油，别一直踩死油门；有绞盘时按住 F 收缆，实在出不来按 R 呼救。<br/>手机端：左下转向，右下油门 / 刹车 / 手刹；在地面上拖动可以环视车辆。</div>
       <button id="btnCloseHelp" class="btn-primary" type="button">继续探索</button>
     </div>
   </div>
 
-  <div id="cursor" aria-hidden="true"><span>ENTER</span></div>
   <div id="flash" aria-hidden="true"></div>
 
   <script>

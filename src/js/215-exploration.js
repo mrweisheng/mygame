@@ -32,15 +32,154 @@ function injectStyle(css) {
 
 // 运行时的状态。216-map-ui.js 的地图和雷达从这里读。
 const exploration = {
-  nav: null, // 寻路用的全套数据（214），boot 之后才有
+  nav: null, // 寻路用的全套数据（214），boot 之后才有（只用于离线巡检和以后可选提示）
   beacons: new Map(), // 信标编号 → { site, lit, setLit, top }
-  route: null, // 当前路线 { points, length, target, siteId, tires }
-  routeTargetId: null, // 路线通向哪个点位（编号）
-  routeAt: 0, // 上一次算路线的时刻
+  route: null, // 已停用自动寻路，始终为 null（保留字段给旧调试接口）
+  routeTargetId: null, // 当前选中的已知目标（编号），只用于界面高亮
+  routeAt: 0,
   prompt: null, // 屏幕下方的提示 { type: "beacon" | "photo", site }
   ceremony: null, // 进行中的点亮仪式
   boundaryHintAt: -1e9, // 上一次提示「到边界了」的时刻
+  signals: [], // 当前雷达探测到的未识别信号（不存档）：{ id, dx, dz, dist, strength, kind }
+  revealBytes: new Uint8Array(1), // 显影位图（32 m 一格），revealLoad 后有效
+  trailX: 0,
+  trailZ: 0,
+  trailStamped: false,
+  lastSignalScanAt: 0,
 };
+
+// ---- 显影位图（32 m 一格，按 WORLD_BOUNDS 切） ----
+
+const REVEAL_CELL = 32;
+const REVEAL_COLS = Math.ceil((WORLD_BOUNDS.x1 - WORLD_BOUNDS.x0) / REVEAL_CELL);
+const REVEAL_ROWS = Math.ceil((WORLD_BOUNDS.z1 - WORLD_BOUNDS.z0) / REVEAL_CELL);
+const REVEAL_BYTES = Math.ceil((REVEAL_COLS * REVEAL_ROWS) / 8);
+
+function revealDecode(text) {
+  const bytes = new Uint8Array(REVEAL_BYTES);
+  if (!text) return bytes;
+  try {
+    const raw = atob(text);
+    // 版本升级（位图从 64×80 变为 128×160）后旧数据长度不符：丢弃，从出发点周围重新显影。
+    if (raw.length !== REVEAL_BYTES) return bytes;
+    for (let i = 0; i < REVEAL_BYTES; i++) bytes[i] = raw.charCodeAt(i);
+  } catch {}
+  return bytes;
+}
+function revealEncode(bytes) {
+  let raw = "";
+  for (let i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+  return btoa(raw);
+}
+function revealBit(x, z) {
+  const col = Math.floor((x - WORLD_BOUNDS.x0) / REVEAL_CELL);
+  const row = Math.floor((z - WORLD_BOUNDS.z0) / REVEAL_CELL);
+  if (col < 0 || row < 0 || col >= REVEAL_COLS || row >= REVEAL_ROWS) return -1;
+  return row * REVEAL_COLS + col;
+}
+function isRevealedAt(x, z) {
+  const bit = revealBit(x, z);
+  if (bit < 0) return false;
+  return (exploration.revealBytes[bit >> 3] & (1 << (bit & 7))) !== 0;
+}
+function revealStamp(x, z, radius) {
+  const bytes = exploration.revealBytes;
+  const c0 = Math.max(0, Math.floor((x - radius - WORLD_BOUNDS.x0) / REVEAL_CELL));
+  const c1 = Math.min(REVEAL_COLS - 1, Math.floor((x + radius - WORLD_BOUNDS.x0) / REVEAL_CELL));
+  const r0 = Math.max(0, Math.floor((z - radius - WORLD_BOUNDS.z0) / REVEAL_CELL));
+  const r1 = Math.min(REVEAL_ROWS - 1, Math.floor((z + radius - WORLD_BOUNDS.z0) / REVEAL_CELL));
+  let changed = false;
+  for (let row = r0; row <= r1; row++) {
+    const wz = WORLD_BOUNDS.z0 + (row + 0.5) * REVEAL_CELL;
+    for (let col = c0; col <= c1; col++) {
+      const wx = WORLD_BOUNDS.x0 + (col + 0.5) * REVEAL_CELL;
+      if (Math.hypot(wx - x, wz - z) > radius + REVEAL_CELL * 0.5) continue;
+      const bit = row * REVEAL_COLS + col;
+      const mask = 1 << (bit & 7);
+      if (!(bytes[bit >> 3] & mask)) {
+        bytes[bit >> 3] |= mask;
+        changed = true;
+      }
+    }
+  }
+  return changed;
+}
+function saveRevealed() {
+  const progress = saveSystem.progress;
+  if (!progress) return;
+  progress.discoveries = progress.discoveries || { known: { checkins: [], beacons: [] }, revealed: "" };
+  progress.discoveries.revealed = revealEncode(exploration.revealBytes);
+}
+function revealLoad() {
+  const progress = saveSystem.progress;
+  if (!progress) return;
+  const stored = progress.discoveries?.revealed || "";
+  exploration.revealBytes = revealDecode(stored);
+  if (!stored) {
+    revealStamp(START_ZONE.x, START_ZONE.z, START_ZONE.radius);
+    saveRevealed();
+  }
+  exploration.trailStamped = false;
+}
+function revealTrail() {
+  if (!saveSystem.progress || !vehicle) return;
+  if (
+    exploration.trailStamped &&
+    Math.hypot(vehicle.x - exploration.trailX, vehicle.z - exploration.trailZ) < 2
+  )
+    return;
+  exploration.trailStamped = true;
+  exploration.trailX = vehicle.x;
+  exploration.trailZ = vehicle.z;
+  if (revealStamp(vehicle.x, vehicle.z, 100)) saveRevealed();
+}
+
+// ---- 已知点位与雷达信号 ----
+
+function siteIsDone(site) {
+  const progress = saveSystem.progress;
+  if (!progress) return false;
+  return site.kind === "beacon" ? progress.beacons.includes(site.id) : progress.checkIns.includes(site.id);
+}
+function siteIsKnown(site) {
+  const progress = saveSystem.progress;
+  if (!progress) return false;
+  if (siteIsDone(site)) return true;
+  const known = progress.discoveries?.known;
+  if (!known) return false;
+  return site.kind === "beacon" ? known.beacons.includes(site.id) : known.checkins.includes(site.id);
+}
+function markSiteKnown(site, announce = true) {
+  const progress = saveSystem.progress;
+  if (!progress || siteIsKnown(site)) return false;
+  progress.discoveries = progress.discoveries || { known: { checkins: [], beacons: [] }, revealed: "" };
+  const list = site.kind === "beacon" ? progress.discoveries.known.beacons : progress.discoveries.known.checkins;
+  if (!list.includes(site.id)) list.push(site.id);
+  if (announce) showToast(`已识别信号 · ${site.cn}`, 3200);
+  markProgressChanged();
+  if (typeof updateObjective === "function") updateObjective();
+  return true;
+}
+function scanSignals(now) {
+  if (now - exploration.lastSignalScanAt < 200) return;
+  exploration.lastSignalScanAt = now;
+  if (!saveSystem.progress || !vehicle) return;
+  const signals = [];
+  for (const site of getMapSites()) {
+    if (siteIsDone(site) || siteIsKnown(site)) continue;
+    const dx = site.x - vehicle.x;
+    const dz = site.z - vehicle.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= site.identifyRadius) {
+      markSiteKnown(site, true);
+      continue;
+    }
+    if (dist <= site.detectRadius) {
+      signals.push({ id: site.id, dx, dz, dist, strength: Math.max(0.08, 1 - dist / site.detectRadius), kind: site.kind });
+    }
+  }
+  exploration.signals = signals;
+}
 
 // ---- 极光信标 ----
 
@@ -670,6 +809,24 @@ function doCheckIn(site, { card = !1, sound = !1 } = {}) {
         `CHECK-IN ${String(progress.checkIns.length).padStart(2, "0")} / ${String(total).padStart(2, "0")} · 已收入冰原日志`
       );
     if (sound) audio?.discovery();
+    // 日志接触印样：把刚打卡的画面缩成 320×180 的 JPEG 存进进度（最多 40 张，读档保留）
+    try {
+      const thumb = document.createElement("canvas");
+      thumb.width = 320;
+      thumb.height = 180;
+      const tctx = thumb.getContext("2d");
+      tctx.drawImage(canvas, 0, 0, 320, 180);
+      progress.photos = progress.photos || [];
+      progress.photos.push({
+        id: site.id,
+        cn: site.cn,
+        at: Date.now(),
+        x: Math.round(site.x),
+        z: Math.round(site.z),
+        image: thumb.toDataURL("image/jpeg", 0.55),
+      });
+      if (progress.photos.length > 40) progress.photos.splice(0, progress.photos.length - 40);
+    } catch {}
     markRouteStale();
   }
   return result;
@@ -693,6 +850,14 @@ function lightBeaconNow(site) {
   const result = runProgress((p) => lightBeacon(p, site.id, { night: isNight }));
   if (!result.events.length) return !1;
   (state.setLit(!0), audio?.finale());
+  // 信标本身就是已知目标，并把周围 900 m 的明细显影出来。
+  if (saveSystem.progress) {
+    saveSystem.progress.discoveries = saveSystem.progress.discoveries || { known: { checkins: [], beacons: [] }, revealed: "" };
+    if (!saveSystem.progress.discoveries.known.beacons.includes(site.id))
+      saveSystem.progress.discoveries.known.beacons.push(site.id);
+  }
+  revealStamp(site.x, site.z, 900);
+  saveRevealed();
   // 放进世界里的信标有几座（另两个区的信标阶段 4 才放）
   const total = exploration.beacons.size;
   showSiteCard(
@@ -774,42 +939,19 @@ function endBeaconCeremony() {
   if (typeof openMapOverlay === "function") openMapOverlay({ reveal: !0 });
 }
 
-// ---- 路线 ----
+// ---- 导航路线（已停用自动指路） ----
+// 按 2026-12-23 设计：游玩中不做自动 A* 路线和转向提示，探索自己找路。
+// 214 的寻路保留给离线连通性巡检（npm run check:map）和以后可选的「已知道路」提示。
 
-const ROUTE_RULES = { replanDistance: 60, replanSeconds: 3 };
-let routeStale = !1;
-
-// 目标变了（选了新目标、打卡完成、换了配件）：下一帧重算路线。
 function markRouteStale() {
-  routeStale = !0;
+  // 不再自动重算路线
 }
 function setRouteTarget(siteId) {
-  if (exploration.routeTargetId === siteId) return;
-  ((exploration.routeTargetId = siteId), (exploration.route = null), (routeStale = !0));
+  exploration.routeTargetId = siteId || null;
+  exploration.route = null;
 }
-
-// 算一条从车到目标的路线。已经有一条通向同一个目标时，只在偏离太远或隔了一会儿才重算。
 function updateRoute() {
-  const nav = exploration.nav;
-  const site = getMapSites().find((s) => s.id === exploration.routeTargetId);
-  if (!nav || !saveSystem.progress || !site) {
-    exploration.route = null;
-    return;
-  }
-  const tires = saveSystem.progress.parts.tires;
-  const now = performance.now();
-  const route = exploration.route;
-  if (!routeStale && route && route.siteId === site.id && route.tires === tires) {
-    const location = locateOnRoute(route.points, vehicle.x, vehicle.z);
-    if (location.index > 0) route.points = route.points.slice(location.index);
-    if (location.distance <= ROUTE_RULES.replanDistance && now - exploration.routeAt < ROUTE_RULES.replanSeconds * 1e3)
-      return;
-  }
-  ((routeStale = !1), (exploration.routeAt = now));
-  const found = findRoute(nav, { x: vehicle.x, z: vehicle.z }, getRoadData().approaches[site.id], tires, site);
-  exploration.route = found
-    ? { points: found.points, length: found.length, target: found.target, siteId: site.id, tires }
-    : null;
+  exploration.route = null;
 }
 
 // ---- 每帧 ----
@@ -822,12 +964,12 @@ function hintAtBoundary() {
   if (now - exploration.boundaryHintAt < 25e3) return;
   const margin = 90;
   const near =
-    vehicle.x < TUNDRA_BOUNDS.x0 + margin ||
-    vehicle.x > TUNDRA_BOUNDS.x1 - margin ||
-    vehicle.z < TUNDRA_BOUNDS.z0 + margin ||
-    vehicle.z > TUNDRA_BOUNDS.z1 - margin;
+    vehicle.x < WORLD_BOUNDS.x0 + margin ||
+    vehicle.x > WORLD_BOUNDS.x1 - margin ||
+    vehicle.z < WORLD_BOUNDS.z0 + margin ||
+    vehicle.z > WORLD_BOUNDS.z1 - margin;
   if (!near) return;
-  ((exploration.boundaryHintAt = now), showToast("前方是还没有测绘的区域 · 冰原冻河到这里为止", 4200));
+  ((exploration.boundaryHintAt = now), showToast("前方是极地测绘图的边界 · 再往外还没有测绘", 4200));
 }
 
 function explorationTick(time) {
@@ -846,10 +988,12 @@ function explorationTick(time) {
     return;
   }
   const progress = saveSystem.progress;
+  revealTrail();
+  scanSignals(time);
   let prompt = null;
   // 没点亮的信标：走近了提示按 E（车停稳才亮）
   for (const state of exploration.beacons.values()) {
-    if (state.lit || Math.hypot(vehicle.x - state.site.x, vehicle.z - state.site.z) >= state.site.radius) continue;
+    if (state.lit || Math.hypot(vehicle.x - state.site.x, vehicle.z - state.site.z) >= state.site.interactRadius) continue;
     if (Math.abs(vehicle.forwardSpeed) < 2.5) prompt = { type: "beacon", site: state.site };
     break;
   }
@@ -857,7 +1001,7 @@ function explorationTick(time) {
   if (!prompt) {
     for (const site of getMapSites()) {
       if (site.kind !== "point" || site.landmark || progress.checkIns.includes(site.id)) continue;
-      if (Math.hypot(vehicle.x - site.x, vehicle.z - site.z) >= site.radius) continue;
+      if (Math.hypot(vehicle.x - site.x, vehicle.z - site.z) >= site.interactRadius) continue;
       if (site.pointType === "scenic") prompt = { type: "photo", site };
       else doCheckIn(site, { card: !0, sound: !0 });
       break;
@@ -868,12 +1012,11 @@ function explorationTick(time) {
     for (const site of getMapSites()) {
       if (site.kind !== "point" || !site.landmark || site.pointType !== "scenic" || progress.checkIns.includes(site.id))
         continue;
-      if (Math.hypot(vehicle.x - site.x, vehicle.z - site.z) < site.radius) prompt = { type: "photo", site };
+      if (Math.hypot(vehicle.x - site.x, vehicle.z - site.z) < site.interactRadius) prompt = { type: "photo", site };
     }
   }
   setExplorePrompt(prompt);
   hintAtBoundary();
-  updateRoute();
 }
 
 // ---- 挂接：重新赋值老函数 ----
@@ -888,7 +1031,12 @@ buildWorld = function (scene, terrain, textures, options) {
 const applyProgressBase = applyProgress;
 applyProgress = function (progress) {
   const resume = applyProgressBase(progress);
-  if (exploreEnabled) (syncBeaconsWithProgress(), (exploration.route = null), markRouteStale());
+  if (exploreEnabled) {
+    syncBeaconsWithProgress();
+    exploration.route = null;
+    exploration.signals = [];
+    revealLoad();
+  }
   return resume;
 };
 
@@ -900,6 +1048,7 @@ boot = async function () {
   if (!saveSystem.progress) applyProgress(createProgress());
   installExploreHud();
   syncBeaconsWithProgress();
+  revealLoad();
   exploration.nav = buildRegionNav(world.colliders);
 };
 
@@ -932,8 +1081,9 @@ capturePhoto = function () {
     const dx = site.x - vehicle.x;
     const dz = site.z - vehicle.z;
     const distance = Math.hypot(dx, dz);
-    if (distance > site.radius || (forward.x * dx + forward.z * dz) / distance < 0.1) continue;
-    doCheckIn(site);
+    if (distance > site.interactRadius || (forward.x * dx + forward.z * dz) / distance < 0.1) continue;
+    const result = doCheckIn(site);
+    if (result?.events?.length) audio?.discovery?.();
     break;
   }
 };

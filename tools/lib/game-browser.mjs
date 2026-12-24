@@ -65,10 +65,13 @@ export function stopProcess(child) {
 }
 
 // 起本地服务，等它响应。第一次可能要先打包，多等一会儿。
+// 巡检用临时存档目录，不碰玩家项目里的 saves/。
 async function startServer() {
   const port = await freePort();
+  const savesDir = mkdtempSync(join(tmpdir(), "frozen-horizon-check-saves-"));
   const child = spawn(process.execPath, [join(ROOT, "server", "server.js"), "--no-open", "--port", String(port)], {
     cwd: ROOT,
+    env: { ...process.env, FHX_SAVES_DIR: savesDir },
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -81,7 +84,7 @@ async function startServer() {
     if (child.exitCode !== null) throw new Error(`本地服务没起来：\n${log}`);
     try {
       const response = await fetch(url, { method: "HEAD" });
-      if (response.ok) return { child, url };
+      if (response.ok) return { child, url, savesDir };
     } catch {
       // 还没起来，接着等
     }
@@ -149,17 +152,19 @@ async function connectPage(port, pageUrl) {
 
 // 等游戏把世界搭好、车能开了
 export async function waitForGame(client) {
+  let lastState = null;
   for (const deadline = Date.now() + LOAD_TIMEOUT_MS; Date.now() < deadline; ) {
     const state = await client.evaluate(`(() => {
       const api = window.__icefield;
-      if (!api) return { ready: false };
-      return { ready: api.state === "drive", error: document.querySelector(".error, #fatal")?.textContent ?? null };
+      if (!api) return { ready: false, status: document.getElementById("loaderStatus")?.textContent || "" };
+      return { ready: api.state === "drive", error: document.querySelector(".error, #fatal")?.textContent ?? null, status: document.getElementById("loaderStatus")?.textContent || "" };
     })()`);
+    lastState = state;
     if (state.error) throw new Error(`游戏没加载起来：${state.error}`);
     if (state.ready) return;
     await sleep(1000);
   }
-  throw new Error("游戏三分钟都没加载完");
+  throw new Error(`游戏三分钟都没加载完${lastState && lastState.status ? `（${lastState.status}）` : ""}${client.errors && client.errors.length ? "：\n" + [...new Set(client.errors)].slice(-8).join("\n") : ""}`);
 }
 
 // 整个流程：起服务（需要的话）→ 开浏览器 → 等游戏 → 做事 → 收拾。
@@ -210,7 +215,12 @@ export async function withGame(options, work) {
   } finally {
     client?.close();
     stopProcess(browser);
-    if (server) stopProcess(server.child);
+    if (server) {
+      stopProcess(server.child);
+      try {
+        rmSync(server.savesDir, { recursive: true, force: true });
+      } catch {}
+    }
     // 浏览器退出后才会放开它的配置文件夹，稍等一下再删
     for (let i = 0; i < 10; i++) {
       try {

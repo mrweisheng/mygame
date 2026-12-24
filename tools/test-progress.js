@@ -2,12 +2,14 @@
 // 用法：npm run test:progress
 const { loadFragment } = require('./lib/fragment');
 
-const { createProgress, checkIn, lightBeacon, buyPart, equipPart, getRisk, evaluateAchievements, nextRandom, PARTS, PART_BY_ID, CHECK_POINTS, BEACONS } =
+const { createProgress, checkIn, lightBeacon, buyPart, mergePart, getWinchTier, equipPart, getRisk, evaluateAchievements, nextRandom, PARTS, PART_BY_ID, CHECK_POINTS, BEACONS } =
   loadFragment('211-progression.js', [
     'createProgress',
     'checkIn',
     'lightBeacon',
     'buyPart',
+    'mergePart',
+    'getWinchTier',
     'equipPart',
     'getRisk',
     'evaluateAchievements',
@@ -73,7 +75,7 @@ const before = p.coins;
 const ledger = [];
 for (const id of tundraPoints) ledger.push(...checkIn(p, id).events);
 check('冰原八个点打齐：区域集齐奖励 150', p.regionsComplete.join() === 'tundra' && ledger.some((e) => e.type === 'region-complete' && e.cn === '冰原冻河'));
-check('冰原八个点打齐：拿到「冰原通」「无处不到」「废墟巡礼」', ['region-tundra', 'all-points', 'ruin-3'].every((id) => p.achievements.includes(id)), p.achievements);
+check('冰原八个点打齐：拿到「冰原通」「废墟巡礼」「取景框里的北极」', ['region-tundra', 'ruin-3', 'scenic-3'].every((id) => p.achievements.includes(id)) && !p.achievements.includes('all-points'), p.achievements);
 check('成就在打卡时就已结算，再查一遍没有新的', evaluateAchievements(p).length === 0);
 const spent = ledger.filter((e) => e.type === 'buy').reduce((sum, e) => sum + e.price, 0);
 const earned = ledger.filter((e) => e.type === 'coins').reduce((sum, e) => sum + e.amount, 0);
@@ -110,12 +112,27 @@ check('换上防滑链', !equipPart(p, 'chains').error && p.parts.tires === 'cha
 p.coins = 5000;
 for (const part of PARTS) buyPart(p, part.id);
 check('买齐全部配件 → 「整备完毕」', p.parts.owned.length === PARTS.length && p.achievements.includes('all-parts'));
-check('配件齐了之后，信标的随机奖励改成 40 金币', (() => {
+// 绞盘：再买 3 件 Lv1（共 4 件），两两合成到 Lv3；满级后不再能买，随机奖励转 40 金币。
+check('绞盘可重复购买：4 件 Lv1', (() => {
+  const before = p.coins;
+  for (let i = 0; i < 3; i++) buyPart(p, 'winch');
+  return p.parts.winch[1] === 4 && p.coins === before - 600 && getWinchTier(p) === 1;
+})(), p.parts.winch);
+check('绞盘合成：2×Lv1→Lv2，再 2×Lv1→Lv2，2×Lv2→Lv3', (() => {
+  const a = mergePart(p, 'winch', 1);
+  const b = mergePart(p, 'winch', 1);
+  const c = mergePart(p, 'winch', 2);
+  return !a.error && !b.error && !c.error && p.parts.winch[1] === 0 && p.parts.winch[2] === 0 && p.parts.winch[3] === 1 && getWinchTier(p) === 3;
+})(), p.parts.winch);
+check('合成材料不够会报错', mergePart(p, 'winch', 1).error === '同阶配件不够两件' && mergePart(p, 'winch', 3).error === '只能合成到三阶' && mergePart(p, 'chains', 1).error === '这件配件不能合成');
+check('绞盘满级后不能再买', buyPart(p, 'winch').error === '绞盘已经满级');
+check('配件全满之后，信标的随机奖励改成 40 金币', (() => {
   const before = p.coins;
   const events = lightBeacon(p, 'beacon-plains').events;
   const earned = events.filter((e) => e.type === 'coins').reduce((sum, e) => sum + e.amount, 0);
   return earned === 100 + 40 + 40 && p.coins === before + earned && events.some((e) => e.type === 'coins' && e.reason === 'parts-complete' && e.amount === 40);
 })(), p.coins);
+check('新进度：绞盘各阶库存从 0 开始、统计有 commissions', createProgress(1).parts.winch[1] === 0 && createProgress(1).stats.commissions === 0);
 
 // ---- 风险表 ----
 check('风险表：原厂胎上冰是高风险，钉胎上冰是低风险', getRisk('at', 'ice') === 3 && getRisk('studded', 'ice') === 1);

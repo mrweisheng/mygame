@@ -3,39 +3,36 @@
 // 世界里的东西和触发在 215-exploration.js，这里只管「画出来」和「点哪里」。
 //
 // 老代码照例不改，挂接全靠在外面重新赋值老函数：
-//   - updateObjective：目标卡改成「下一处打卡点」或「寻找信标」，进度格子换成冰原区的打卡点。
-//   - drawMinimap：原版画完之后，在雷达上叠路线、障碍、点位和信标。
+//   - updateObjective：目标卡只显示当前选中的已知目标；没有目标时显示「探索中」。
+//   - drawMinimap：替换原版小地图为雷达（不调用原版，避免画出全部地标和虚线路径）。
+//   - drawCompass：在原版罗盘上叠一层雷达探测到的未知信号波纹。
 //   - mainLoop：地图开着的时候车不动；地图要重画的时候重画。
 //   - onKeyDown：Tab 开关地图；地图开着时别的键不传给驾驶。
 // 样式从代码里加，因为原版的 styles.css 要保持一字不差。用的都是原版的颜色、字体变量。
-//
-// 三个工具各管一件事：
-//   - 罗盘（原版）：目标在哪个方向、多远。目标换了，罗盘自然跟着换。
-//   - 雷达（右下角）：接下来往哪走。路线、下一个转弯、附近的障碍、附近的点位信号。
-//   - 地图（Tab）：我在世界哪里，还有什么没去。点亮信标后像显影一样展开。
 
-const MAP_SHEET = { width: 1024, height: 1280 }; // 地图的内部分辨率。冰原区 2048 × 2560 米，正好 0.5 像素一米
-const MAP_REVEAL_SECONDS = 2.6; // 显影动画的时长
-const DETAIL_RADIUS = { start: 240, beacon: 320, point: 500 }; // 这些地方周围多少米内的明细（老路、障碍）画得上地图
+const MAP_SHEET = { width: 1024, height: 1280 }; // 地图内部分辨率。全图 4096 × 5120 米，0.25 像素一米
+const RADAR_RANGE = 150; // 雷达近场半径（米）：只看脚下的地形和障碍
+const BEACON_DETAIL_RADIUS = 900; // 点亮信标后周围完全显影的半径
 
 const mapUi = {
   open: !1,
-  reveal: 1, // 显影进度 0 到 1
-  revealFrom: null, // 从哪个点开始显影（信标的位置）
-  revealStartedAt: 0,
   pinnedId: null, // 玩家在地图上点选的目标
   overlay: null,
   canvas: null,
   ctx: null,
   listEl: null,
   hintEl: null,
-  hintFor: null, // 面板下面那句提示是按哪个显影状态写的
+  hintFor: null,
   paper: null, // 画好的图纸底纹
   darkPaper: null, // 没显影的相纸
+  sheetCanvas: null, // 离屏地图画布（用于按显影位图裁切）
+  sheetCtx: null,
+  maskCanvas: null, // 显影位图生成的小画布
+  maskCtx: null,
   lastDrawAt: 0,
   coins: -1,
   navText: "",
-  opened: !1, // 这次游戏里打开过地图没有
+  opened: !1,
 };
 
 function mapOverlayOpen() {
@@ -44,32 +41,27 @@ function mapOverlayOpen() {
 
 // 纸面坐标：北在上，东在右（东是 −x）。
 function mapScale() {
-  return MAP_SHEET.width / (TUNDRA_BOUNDS.x1 - TUNDRA_BOUNDS.x0);
+  return MAP_SHEET.width / (WORLD_BOUNDS.x1 - WORLD_BOUNDS.x0);
 }
 function toSheet(x, z) {
   const s = mapScale();
-  return [(TUNDRA_BOUNDS.x1 - x) * s, (TUNDRA_BOUNDS.z1 - z) * s];
+  return [(WORLD_BOUNDS.x1 - x) * s, (WORLD_BOUNDS.z1 - z) * s];
 }
 function fromSheet(px, py) {
   const s = mapScale();
-  return { x: TUNDRA_BOUNDS.x1 - px / s, z: TUNDRA_BOUNDS.z1 - py / s };
+  return { x: WORLD_BOUNDS.x1 - px / s, z: WORLD_BOUNDS.z1 - py / s };
 }
 
-// 一个区域展开没有：它的信标点亮了就展开。
-function isRegionRevealed(regionId) {
-  return !!saveSystem.progress?.beacons.some((id) => BEACON_BY_ID[id]?.region === regionId);
-}
 function isSiteDone(site) {
   const progress = saveSystem.progress;
   return site.kind === "beacon" ? progress.beacons.includes(site.id) : progress.checkIns.includes(site.id);
 }
 
-// 明细画得上地图的范围：出发点、点亮了的信标、打卡过的点位周围。
+// 明细（老路、障碍）只在出发点周围和点亮后的信标 900 m 内画出来；其他区域靠行驶足迹显影底图。
 function* detailZones() {
-  yield { x: START_ZONE.x, z: START_ZONE.z, r: DETAIL_RADIUS.start };
+  yield { x: START_ZONE.x, z: START_ZONE.z, r: START_ZONE.radius };
   for (const site of getMapSites()) {
-    if (!isSiteDone(site)) continue;
-    yield { x: site.x, z: site.z, r: site.kind === "beacon" ? DETAIL_RADIUS.beacon : DETAIL_RADIUS.point };
+    if (site.kind === "beacon" && isSiteDone(site)) yield { x: site.x, z: site.z, r: BEACON_DETAIL_RADIUS };
   }
 }
 function isDetailRevealed(x, z) {
@@ -159,7 +151,7 @@ function installMapUi() {
     <div class="map-sheet"><canvas id="map-canvas" width="${MAP_SHEET.width}" height="${MAP_SHEET.height}"></canvas></div>
     <aside class="map-panel">
       <div class="map-kicker">ICE CHART&nbsp;&nbsp;·&nbsp;&nbsp;极地测绘图</div>
-      <div class="map-title"><b>冰原冻河</b><span>FROZEN TUNDRA</span></div>
+      <div class="map-title"><b>极地测绘图</b><span>POLAR CHART&nbsp;&nbsp;·&nbsp;&nbsp;3 REGIONS</span></div>
       <div class="map-sub" id="map-sub"></div>
       <div class="map-list" id="map-list"></div>
       <div class="map-foot"><kbd>Tab</kbd> / <kbd>Esc</kbd> 收起地图　·　点一处打卡点，把它设为目标</div>
@@ -174,6 +166,12 @@ function installMapUi() {
   overlay.querySelector(".map-sheet").addEventListener("click", (event) => onMapClick(event));
   mapUi.paper = makeMapPaper("#dce5ea", "#c6d2da");
   mapUi.darkPaper = makeMapPaper("#12181d", "#0c1115");
+  const sheet = makeCanvas(MAP_SHEET.width, MAP_SHEET.height);
+  mapUi.sheetCanvas = sheet.canvas;
+  mapUi.sheetCtx = sheet.ctx;
+  const mask = makeCanvas(REVEAL_COLS, REVEAL_ROWS);
+  mapUi.maskCanvas = mask.canvas;
+  mapUi.maskCtx = mask.ctx;
 
   // HUD：地图按钮、金币、雷达上方的转向提示
   const actions = dom.hud.querySelector(".hud-actions");
@@ -246,30 +244,20 @@ function makeMapPaper(base, edge) {
 
 // ---- 目标卡 ----
 
-// 默认目标：有区域展开了吗？有 → 展开的区域里最近的没打卡的点；没有 → 最近的没点亮的信标。都齐了就是自由探索。
-function pickAutoTarget() {
-  const progress = saveSystem.progress;
-  const sites = getMapSites();
-  let candidates = sites.filter(
-    (site) => site.kind === "point" && isRegionRevealed(site.region) && !progress.checkIns.includes(site.id)
-  );
-  if (!candidates.length)
-    candidates = sites.filter((site) => site.kind === "beacon" && !progress.beacons.includes(site.id));
-  if (!candidates.length) return null;
-  return candidates.reduce((best, site) =>
-    Math.hypot(site.x - vehicle.x, site.z - vehicle.z) < Math.hypot(best.x - vehicle.x, best.z - vehicle.z)
-      ? site
-      : best
-  );
+// 不做自动目标：只有玩家在地图上点选了「已知且未完成」的点位/信标，才成为当前目标。
+// 没有目标时罗盘不画箭头，目标卡显示「探索中」。
+function currentTarget() {
+  if (!mapUi.pinnedId) return null;
+  const site = getMapSites().find((s) => s.id === mapUi.pinnedId);
+  return site && siteIsKnown(site) && !isSiteDone(site) ? site : null;
 }
 
-// 重新决定目标，写进目标卡，并让路线跟着换。
 function refreshObjective() {
   const progress = saveSystem.progress;
   if (!exploreEnabled || !progress) return;
   const sites = getMapSites();
-  if (mapUi.pinnedId && !sites.some((site) => site.id === mapUi.pinnedId && !isSiteDone(site))) mapUi.pinnedId = null;
-  const target = mapUi.pinnedId ? sites.find((site) => site.id === mapUi.pinnedId) : pickAutoTarget();
+  const target = currentTarget();
+  if (mapUi.pinnedId && !target) mapUi.pinnedId = null;
   setRouteTarget(target ? target.id : null);
   // 罗盘和距离读的是 targetLandmark。原版的地标直接用它自己，别的点位造一个同样子的小对象。
   targetLandmark = target
@@ -278,48 +266,44 @@ function refreshObjective() {
       : { id: target.id, x: target.x, z: target.z, cn: target.cn, en: target.en, index: 0 }
     : null;
   if (!dom.objIndex) return;
-  const points = sites.filter((site) => site.kind === "point");
-  const beacons = sites.filter((site) => site.kind === "beacon");
+  const knownPoints = sites.filter(
+    (site) => site.kind === "point" && (siteIsKnown(site) || progress.checkIns.includes(site.id))
+  );
   const kicker = document.querySelector("#hud .obj-kicker");
   const total = dom.objIndex.parentElement.querySelector("em");
-  const ordinal = (list, site) => String(list.indexOf(site) + 1).padStart(2, "0");
   if (!target) {
     ((dom.objIndex.textContent = "—"),
-      (dom.objTitle.textContent = "自由探索"),
-      (dom.objTitleEn.textContent = "FREE ROAM"),
+      (dom.objTitle.textContent = "探索中"),
+      (dom.objTitleEn.textContent = "EXPLORING"),
       (dom.objDist.textContent = "—"),
-      (dom.objBearing.textContent = "自由"));
-    if (kicker) kicker.textContent = "冰原冻河已全部走遍 · FREE ROAM";
-  } else if (target.kind === "beacon") {
-    ((dom.objIndex.textContent = ordinal(beacons, target)),
-      (dom.objTitle.textContent = target.cn),
-      (dom.objTitleEn.textContent = target.en));
-    if (kicker) kicker.textContent = "寻找极光信标 · FIND THE BEACON";
+      (dom.objBearing.textContent = "无目标"));
+    if (kicker) kicker.textContent = "尚未选定目标 · EXPLORING";
   } else {
-    ((dom.objIndex.textContent = ordinal(points, target)),
+    ((dom.objIndex.textContent = target.kind === "beacon" ? "◆" : "●"),
       (dom.objTitle.textContent = target.cn),
-      (dom.objTitleEn.textContent = target.en));
-    if (kicker) kicker.textContent = "下一处打卡点 · NEXT CHECK-IN";
+      (dom.objTitleEn.textContent = target.en || ""));
+    if (kicker)
+      kicker.textContent =
+        target.kind === "beacon" ? "已选目标 · 极光信标" : "已选目标 · 打卡点";
   }
-  if (total)
-    total.textContent = `/ ${String(target?.kind === "beacon" ? beacons.length : points.length).padStart(2, "0")}`;
-  // 进度格子：冰原区的打卡点
-  if (dom.objPips && dom.objPips.children.length !== points.length) {
+  if (total) total.textContent = "";
+  // 进度格子只画已经识别或打卡过的点，不提前泄露总数。
+  if (dom.objPips && dom.objPips.children.length !== knownPoints.length) {
     dom.objPips.innerHTML = "";
-    for (const site of points) {
+    for (let i = 0; i < knownPoints.length; i++) {
       const pip = document.createElement("i");
       ((pip.className = "pip"), dom.objPips.appendChild(pip));
     }
   }
-  [...(dom.objPips?.children || [])].forEach(
-    (pip, i) => (
-      pip.classList.toggle("done", progress.checkIns.includes(points[i].id)),
-      pip.classList.toggle("active", !!target && target.kind === "point" && target.id === points[i].id)
-    )
-  );
+  [...(dom.objPips?.children || [])].forEach((pip, i) => {
+    const site = knownPoints[i];
+    pip.classList.toggle("done", !!site && progress.checkIns.includes(site.id));
+    pip.classList.toggle("active", !!target && target.kind === "point" && target.id === site?.id);
+  });
+  const donePoints = sites.filter((site) => site.kind === "point" && progress.checkIns.includes(site.id)).length;
   const foot = dom.foundCount?.nextElementSibling;
-  if (dom.foundCount) dom.foundCount.textContent = String(progress.checkIns.length);
-  if (foot) foot.textContent = `/${points.length} 已打卡`;
+  if (dom.foundCount) dom.foundCount.textContent = String(donePoints);
+  if (foot) foot.textContent = "处已打卡";
 }
 
 // ---- 雷达 ----
@@ -403,126 +387,180 @@ function routeGuidance(route) {
   return { turn, remaining };
 }
 
-// 原版画完雷达之后叠上去的：区域边界、老路、障碍、路线、点位、信标。
+// 雷达：不调用原版 drawMinimap；只看车周围 150 m 的地形/障碍、探测范围内的未知信号、以及已识别目标。
 function drawRadarOverlay() {
   const ctx = minimapCtx;
   const progress = saveSystem.progress;
   if (!ctx || !progress || !vehicle) return;
-  const center = 210;
-  const radius = 201;
-  const scale = 191 / 760; // 原版的比例：半径 191 像素对应 760 米
-  const toRadar = (x, z) => [center - (x - vehicle.x) * scale, center - (z - vehicle.z) * scale];
-  const revealed = isRegionRevealed("tundra");
-  const route = exploration.route;
-  const guidance = route && route.points.length > 1 ? routeGuidance(route) : null;
+  const size = 420;
+  const center = size / 2;
+  const radius = center - 9;
   ctx.save();
-  (ctx.beginPath(), ctx.arc(center, center, radius, 0, TAU), ctx.clip());
-  // 没展开的区域压暗一点：雷达只知道自己的范围
-  if (!revealed) {
-    ctx.fillStyle = "rgba(4,11,17,.25)";
-    ctx.fillRect(0, 0, 420, 420);
-  }
-  // 区域边界
-  const corners = [
-    [TUNDRA_BOUNDS.x0, TUNDRA_BOUNDS.z0],
-    [TUNDRA_BOUNDS.x1, TUNDRA_BOUNDS.z0],
-    [TUNDRA_BOUNDS.x1, TUNDRA_BOUNDS.z1],
-    [TUNDRA_BOUNDS.x0, TUNDRA_BOUNDS.z1],
-  ];
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
   ctx.beginPath();
-  corners.forEach(([x, z], i) => (i ? ctx.lineTo(...toRadar(x, z)) : ctx.moveTo(...toRadar(x, z))));
-  ctx.closePath();
-  ctx.setLineDash([6, 8]);
-  ((ctx.strokeStyle = "rgba(255,255,255,.28)"), (ctx.lineWidth = 1.5), ctx.stroke(), ctx.setLineDash([]));
-  // 老路（展开之后）
-  if (revealed) {
-    ((ctx.strokeStyle = "rgba(255,255,255,.16)"), (ctx.lineWidth = 2), ctx.beginPath());
-    for (const segment of getRoadData().segments)
-      (ctx.moveTo(...toRadar(segment.ax, segment.az)), ctx.lineTo(...toRadar(segment.bx, segment.bz)));
+  ctx.arc(center, center, radius, 0, TAU);
+  ctx.clip();
+  // 圆盘底
+  const bg = ctx.createRadialGradient(center - 35, center - 45, 12, center, center, radius);
+  bg.addColorStop(0, "rgba(87,138,160,.34)");
+  bg.addColorStop(0.55, "rgba(20,48,64,.36)");
+  bg.addColorStop(1, "rgba(4,11,17,.74)");
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, size, size);
+  // 同心环与刻度
+  ctx.strokeStyle = "rgba(196,226,240,.2)";
+  ctx.lineWidth = 2.5;
+  for (const c of [0.34, 0.66, 1]) {
+    ctx.beginPath();
+    ctx.arc(center, center, radius * c, 0, TAU);
     ctx.stroke();
   }
-  // 附近的障碍：雷达范围内的石块和冰块画成小点
-  if (exploration.nav) {
-    ctx.fillStyle = "rgba(255,255,255,.38)";
-    for (const circle of exploration.nav.circles) {
-      const dx = circle.x - vehicle.x;
-      const dz = circle.z - vehicle.z;
-      if (dx * dx + dz * dz > 260 * 260 || circle.r < 0.5) continue;
-      ctx.fillRect(...toRadar(circle.x, circle.z), 2.2, 2.2);
+  ctx.strokeStyle = "rgba(196,226,240,.1)";
+  ctx.lineWidth = 1.8;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * TAU;
+    ctx.beginPath();
+    ctx.moveTo(center + Math.cos(a) * radius * 0.2, center + Math.sin(a) * radius * 0.2);
+    ctx.lineTo(center + Math.cos(a) * radius, center + Math.sin(a) * radius);
+    ctx.stroke();
+  }
+  // 近场 150 m：世界坐标 → 北朝上的雷达坐标（与地图一致：东是 −x）
+  const scale = (radius - 12) / RADAR_RANGE;
+  const toRadar = (x, z) => [center - (x - vehicle.x) * scale, center - (z - vehicle.z) * scale];
+  // 近场冻河冰带：很淡的一层，给地形参照
+  const z0 = Math.max(WORLD_BOUNDS.z0, vehicle.z - RADAR_RANGE);
+  const z1 = Math.min(WORLD_BOUNDS.z1, vehicle.z + RADAR_RANGE);
+  if (z1 > z0) {
+    ctx.fillStyle = "rgba(120,190,220,.12)";
+    ctx.beginPath();
+    let first = true;
+    for (let z = z0; z <= z1 + 0.01; z += 10) {
+      const x = channelCenter(z) + channelWidth(z);
+      const [px, py] = toRadar(x, z);
+      if (first) (ctx.moveTo(px, py), (first = false));
+      else ctx.lineTo(px, py);
+    }
+    for (let z = z1; z >= z0 - 0.01; z -= 10) {
+      const x = channelCenter(z) - channelWidth(z);
+      const [px, py] = toRadar(x, z);
+      ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+  // 扫描线
+  const sweep = ((performance.now() / 4200) % 1) * TAU;
+  ctx.strokeStyle = "rgba(255,179,122,.32)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(center, center);
+  ctx.lineTo(center + Math.cos(sweep) * radius, center + Math.sin(sweep) * radius);
+  ctx.stroke();
+  // 近场障碍（石头、冰块、电线杆、残骸等碰撞体）
+  if (world?.colliders) {
+    for (const c of world.colliders) {
+      if (!Number.isFinite(c.x) || !Number.isFinite(c.z) || c.r > 40) continue;
+      const dx = c.x - vehicle.x;
+      const dz = c.z - vehicle.z;
+      const d = Math.hypot(dx, dz);
+      if (d > RADAR_RANGE) continue;
+      const [px, py] = toRadar(c.x, c.z);
+      const alpha = 0.16 + 0.34 * (1 - d / RADAR_RANGE);
+      ctx.fillStyle = `rgba(210,232,242,${alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(px, py, Math.max(1.4, Math.min(5, c.r * scale * 0.5)), 0, TAU);
+      ctx.fill();
     }
   }
-  // 路线：细的亮线加一层暖色
-  if (route && route.points.length > 1) {
-    for (const [color, width] of [
-      ["rgba(255,179,122,.28)", 7],
-      [WARM, 2.6],
-    ]) {
-      ((ctx.strokeStyle = color), (ctx.lineWidth = width), (ctx.lineJoin = "round"), ctx.beginPath());
-      route.points.forEach((point, i) =>
-        i ? ctx.lineTo(...toRadar(point.x, point.z)) : ctx.moveTo(...toRadar(point.x, point.z))
-      );
-      ctx.stroke();
-    }
-    const turn = guidance.turn;
-    if (turn) {
-      const [x, y] = toRadar(turn.at.x, turn.at.z);
-      ((ctx.strokeStyle = PAPER), (ctx.lineWidth = 2), ctx.beginPath());
-      (ctx.arc(x, y, 7, 0, TAU), ctx.stroke());
-    }
-  }
-  // 点位与信标
+  // 已识别点位（只画已知的；未识别的只能以雷达信号出现）
   for (const site of getMapSites()) {
-    const done = isSiteDone(site);
-    if (!revealed && site.kind !== "beacon") continue; // 区域没展开：点位还看不见，只有信标有信号
+    if (!siteIsKnown(site)) continue;
     const [x, y] = toRadar(site.x, site.z);
     const dx = x - center;
     const dy = y - center;
-    const distance = Math.hypot(dx, dy);
-    const limit = radius - 14;
-    const clamped = distance > limit;
-    const px = clamped ? center + (dx / distance) * limit : x;
-    const py = clamped ? center + (dy / distance) * limit : y;
+    const dist = Math.hypot(dx, dy) || 1;
+    const limit = radius - 16;
+    const clamped = dist > limit;
+    const px = clamped ? center + (dx / dist) * limit : x;
+    const py = clamped ? center + (dy / dist) * limit : y;
     const isTarget = exploration.routeTargetId === site.id;
     if (isTarget) {
       const pulse = 9 + Math.sin(performance.now() / 260) * 1.6;
-      ((ctx.strokeStyle = "rgba(255,179,122,.55)"),
-        (ctx.lineWidth = 2),
-        ctx.beginPath(),
-        ctx.arc(px, py, pulse + 3, 0, TAU),
-        ctx.stroke());
+      ctx.strokeStyle = "rgba(255,179,122,.55)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(px, py, pulse + 3, 0, TAU);
+      ctx.stroke();
     }
     ctx.save();
-    (ctx.translate(px, py),
-      drawSiteGlyph(
-        ctx,
-        site,
-        site.kind === "beacon" ? 8 : 5.5,
-        siteStyle(site, { done, target: isTarget, unknown: !1, scale: 1.1 })
-      ));
+    ctx.translate(px, py);
+    ctx.globalAlpha = clamped ? 0.6 : 1;
+    drawSiteGlyph(
+      ctx,
+      site,
+      site.kind === "beacon" ? 8 : 5.5,
+      siteStyle(site, { done: isSiteDone(site), target: isTarget, unknown: false, scale: 1.1 })
+    );
     ctx.restore();
-    // 没点亮的信标：一个一闪一闪的信号
-    if (site.kind === "beacon" && !done) {
-      const pulse = (Math.sin(performance.now() / 380) + 1) / 2;
-      ((ctx.strokeStyle = `rgba(255,120,80,${0.55 - pulse * 0.45})`),
-        (ctx.lineWidth = 2),
-        ctx.beginPath(),
-        ctx.arc(px, py, 9 + pulse * 11, 0, TAU),
-        ctx.stroke());
-    }
+  }
+  // 雷达探测到的未知信号：只在探测范围里出现，只给方位和强度（光点 / 波纹）
+  for (const signal of exploration.signals || []) {
+    const ang = Math.atan2(-signal.dz, -signal.dx);
+    const rim = radius - 24;
+    const px = center + Math.cos(ang) * rim;
+    const py = center + Math.sin(ang) * rim;
+    const pulse = (Math.sin(performance.now() / 320 + signal.dx * 0.01) + 1) / 2;
+    const alpha = 0.28 + 0.5 * signal.strength;
+    ctx.strokeStyle = `rgba(255,179,122,${alpha.toFixed(3)})`;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(px, py, 4 + 7 * signal.strength + pulse * 2, 0, TAU);
+    ctx.stroke();
+    ctx.fillStyle = `rgba(255,210,160,${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.arc(px, py, 1.6 + 2.2 * signal.strength, 0, TAU);
+    ctx.fill();
+  }
+  // 中心车辆箭头
+  ctx.save();
+  ctx.translate(center, center);
+  ctx.rotate(-vehicle.heading);
+  ctx.fillStyle = "rgba(255,248,236,.18)";
+  ctx.beginPath();
+  ctx.arc(0, 0, 23, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(255,179,122,.7)";
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.fillStyle = "#fff8ee";
+  ctx.beginPath();
+  ctx.moveTo(0, -16);
+  ctx.lineTo(10, 12);
+  ctx.lineTo(0, 7);
+  ctx.lineTo(-10, 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.restore(); // clip
+  // 外圈
+  ctx.strokeStyle = "rgba(196,226,240,.26)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(center, center, radius, 0, TAU);
+  ctx.stroke();
+  for (let i = 0; i < 48; i++) {
+    const a = (i / 48) * TAU;
+    const len = i % 6 === 0 ? 15 : i % 2 === 0 ? 8 : 4;
+    ctx.beginPath();
+    ctx.moveTo(center + Math.cos(a) * (radius - len), center + Math.sin(a) * (radius - len));
+    ctx.lineTo(center + Math.cos(a) * radius, center + Math.sin(a) * radius);
+    ctx.stroke();
   }
   ctx.restore();
-  // 雷达上方的一行：下一个转弯，或者直达。路程都从车在路线上的位置算起。
-  const turn = guidance?.turn;
-  const remaining = guidance ? guidance.remaining : 0;
-  const text = route
-    ? turn
-      ? `NAV&nbsp;&nbsp;<b>${Math.round(turn.distance)} m</b>&nbsp;后${turn.direction === "left" ? "左" : "右"}转&nbsp;&nbsp;·&nbsp;&nbsp;剩余 ${(remaining / 1e3).toFixed(2)} km`
-      : `NAV&nbsp;&nbsp;直达&nbsp;&nbsp;·&nbsp;&nbsp;剩余 <b>${(remaining / 1e3).toFixed(2)} km</b>`
-    : "";
-  if (text !== mapUi.navText && dom.hud) {
-    const el = dom.hud.querySelector("#nav-turn");
-    if (el) ((el.innerHTML = text), (mapUi.navText = text));
-  }
+  // 旧的转向提示不再使用，清空文字
+  const navEl = dom.hud?.querySelector("#nav-turn");
+  if (navEl && navEl.textContent) navEl.textContent = "";
 }
 
 // 一条折线的总长。
@@ -544,11 +582,7 @@ function toggleMapOverlay(force) {
     next && (vehicle?.clearInput(), (mapUi.opened = !0), drawMapOverlay()));
 }
 
-function openMapOverlay({ reveal = !1 } = {}) {
-  if (reveal && saveSystem.progress) {
-    const lit = getMapSites().find((site) => site.kind === "beacon" && isSiteDone(site));
-    ((mapUi.reveal = 0), (mapUi.revealFrom = lit ? [lit.x, lit.z] : null), (mapUi.revealStartedAt = performance.now()));
-  } else mapUi.reveal = 1;
+function openMapOverlay() {
   toggleMapOverlay(!0);
 }
 
@@ -556,88 +590,71 @@ function closeMapOverlay() {
   toggleMapOverlay(!1);
 }
 
-// 点地图：点在一处点位 26 像素以内，就把它设成目标。
+// 点地图：只允许点「已识别且还没完成」的点位，或已点亮之外已识别的信标；点中设为目标。
 function onMapClick(event) {
   const rect = mapUi.canvas.getBoundingClientRect();
   const px = ((event.clientX - rect.left) / rect.width) * MAP_SHEET.width;
   const py = ((event.clientY - rect.top) / rect.height) * MAP_SHEET.height;
-  const revealed = isRegionRevealed("tundra");
   let best = null;
   for (const site of getMapSites()) {
-    if (!revealed && site.kind !== "beacon") continue;
+    if (!siteIsKnown(site) || isSiteDone(site)) continue;
     const [x, y] = toSheet(site.x, site.z);
     const distance = Math.hypot(x - px, y - py);
     if (distance < 30 && (!best || distance < best.distance)) best = { site, distance };
   }
   if (!best) return;
-  (audio?.click(), (mapUi.pinnedId = best.site.id), refreshObjective(), updateRoute(), drawMapOverlay());
+  (audio?.click(), (mapUi.pinnedId = mapUi.pinnedId === best.site.id ? null : best.site.id), refreshObjective(), drawMapOverlay());
 }
 
-// 画整张地图。展开的地方是图纸，没展开的是相纸；显影从信标那儿一圈圈往外扩。
+// 画整张地图：没显影的盖深色底，已显影的按 32 m 位图软化蒙版挖出来。
 function drawMapOverlay() {
   const ctx = mapUi.ctx;
   const progress = saveSystem.progress;
-  if (!ctx || !progress || !vehicle) return;
+  if (!ctx || !progress || !vehicle || !exploration.revealBytes) return;
   mapUi.lastDrawAt = performance.now();
-  const now = mapUi.lastDrawAt;
-  if (mapUi.reveal < 1) {
-    mapUi.reveal = Math.min(1, (now - mapUi.revealStartedAt) / (MAP_REVEAL_SECONDS * 1e3));
-  }
-  const revealed = isRegionRevealed("tundra");
-  const reveal = smootherstep(mapUi.reveal);
   ctx.clearRect(0, 0, MAP_SHEET.width, MAP_SHEET.height);
   ctx.drawImage(mapUi.darkPaper, 0, 0);
-  // 已经显影的范围：信标展开 → 整张图；没信标 → 只有出发点周围
-  const startPx = toSheet(START_ZONE.x, START_ZONE.z);
-  ctx.save();
-  ctx.beginPath();
-  if (revealed) {
-    const from = mapUi.revealFrom ? toSheet(mapUi.revealFrom[0], mapUi.revealFrom[1]) : startPx;
-    ctx.arc(from[0], from[1], reveal * 1700, 0, TAU);
-  } else ctx.arc(startPx[0], startPx[1], START_ZONE.radius * mapScale(), 0, TAU);
-  ctx.clip();
-  drawMapSheet(ctx, revealed);
-  ctx.restore();
-  // 没展开的部分写一行字
-  if (!revealed) {
-    const beacon = getMapSites().find((site) => site.kind === "beacon");
-    const [bx, by] = beacon ? toSheet(beacon.x, beacon.z) : [MAP_SHEET.width / 2, 0];
-    const angle = Math.atan2(by - startPx[1], bx - startPx[0]);
-    const edge = [
-      startPx[0] + Math.cos(angle) * START_ZONE.radius * mapScale(),
-      startPx[1] + Math.sin(angle) * START_ZONE.radius * mapScale(),
-    ];
-    // 从车指向信标的虚线，到显影的边缘为止
-    ctx.setLineDash([8, 10]);
-    ctx.strokeStyle = "rgba(255,179,122,.6)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(...toSheet(vehicle.x, vehicle.z));
-    ctx.lineTo(...edge);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = WARM;
-    ctx.font = "700 20px Manrope, sans-serif";
+  // 把显影位图写成 64×80 的透明度蒙版，再放大到图纸尺寸（线性插值得到柔和边缘）。
+  const maskCtx = mapUi.maskCtx;
+  const maskImage = maskCtx.createImageData(REVEAL_COLS, REVEAL_ROWS);
+  const bytes = exploration.revealBytes;
+  for (let i = 0; i < REVEAL_COLS * REVEAL_ROWS; i++) {
+    const offset = i * 4;
+    maskImage.data[offset] = 255;
+    maskImage.data[offset + 1] = 255;
+    maskImage.data[offset + 2] = 255;
+    maskImage.data[offset + 3] = (bytes[i >> 3] & (1 << (i & 7))) !== 0 ? 255 : 0;
+  }
+  maskCtx.putImageData(maskImage, 0, 0);
+  // 离屏画好整张图纸，再用蒙版裁切。
+  const sheetCtx = mapUi.sheetCtx;
+  sheetCtx.save();
+  sheetCtx.globalCompositeOperation = "source-over";
+  sheetCtx.clearRect(0, 0, MAP_SHEET.width, MAP_SHEET.height);
+  drawMapSheet(sheetCtx);
+  sheetCtx.globalCompositeOperation = "destination-in";
+  sheetCtx.imageSmoothingEnabled = true;
+  sheetCtx.drawImage(mapUi.maskCanvas, 0, 0, MAP_SHEET.width, MAP_SHEET.height);
+  sheetCtx.restore();
+  ctx.drawImage(mapUi.sheetCanvas, 0, 0);
+  // 地图上还没有任何已知目标时，给一句探索提示。
+  if (!getMapSites().some((site) => siteIsKnown(site) && !isSiteDone(site))) {
+    const mid = MAP_SHEET.height * 0.58;
+    ctx.fillStyle = "rgba(244,240,231,.55)";
+    ctx.font = '300 34px "Noto Serif SC", serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("?", edge[0] + Math.cos(angle) * 20, edge[1] + Math.sin(angle) * 20);
-    const mid = MAP_SHEET.height * 0.58;
-    ctx.fillStyle = "rgba(244,240,231,.72)";
-    ctx.font = '300 42px "Noto Serif SC", serif';
-    ctx.fillText("尚未显影", MAP_SHEET.width / 2, mid);
-    ctx.fillStyle = "rgba(244,240,231,.46)";
-    ctx.font = "600 14px Manrope, sans-serif";
-    ctx.fillText("U N D E V E L O P E D", MAP_SHEET.width / 2, mid + 44);
-    ctx.fillStyle = "rgba(244,240,231,.6)";
-    ctx.font = '300 21px "Noto Serif SC", serif';
-    ctx.fillText("雷达上那个一闪一闪的信号，就是极光信标。", MAP_SHEET.width / 2, mid + 92);
+    ctx.fillText("尚未探明", MAP_SHEET.width / 2, mid);
+    ctx.font = "600 13px Manrope, sans-serif";
+    ctx.fillStyle = "rgba(244,240,231,.38)";
+    ctx.fillText("EXPLORE TO REVEAL", MAP_SHEET.width / 2, mid + 40);
   }
-  drawMapChrome(ctx, revealed);
-  drawMapPanel(revealed);
+  drawMapChrome(ctx);
+  drawMapPanel();
 }
 
-// 图纸上的内容：网格、冻河、老路、障碍、区域边框、点位、路线、车。
-function drawMapSheet(ctx, revealed) {
+// 图纸上的内容：网格、冻河、老路、障碍、区域边框、已识别点位、车。
+function drawMapSheet(ctx) {
   const s = mapScale();
   const now = performance.now();
   ctx.drawImage(mapUi.paper, 0, 0);
@@ -645,11 +662,12 @@ function drawMapSheet(ctx, revealed) {
   ctx.strokeStyle = "rgba(40,70,90,.2)";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let gx = 0; gx <= MAP_SHEET.width; gx += 128) {
+  const gridStep = Math.max(32, 256 * s);
+  for (let gx = 0; gx <= MAP_SHEET.width; gx += gridStep) {
     ctx.moveTo(gx + 0.5, 0);
     ctx.lineTo(gx + 0.5, MAP_SHEET.height);
   }
-  for (let gy = 0; gy <= MAP_SHEET.height; gy += 128) {
+  for (let gy = 0; gy <= MAP_SHEET.height; gy += gridStep) {
     ctx.moveTo(0, gy + 0.5);
     ctx.lineTo(MAP_SHEET.width, gy + 0.5);
   }
@@ -657,12 +675,12 @@ function drawMapSheet(ctx, revealed) {
   // 冻河：西岸画下去，东岸画回来，围成一条带子
   ctx.fillStyle = "rgba(70,130,160,.42)";
   ctx.beginPath();
-  for (let z = TUNDRA_BOUNDS.z0; z <= TUNDRA_BOUNDS.z1 + 0.01; z += 16) {
+  for (let z = WORLD_BOUNDS.z0; z <= WORLD_BOUNDS.z1 + 0.01; z += 16) {
     const [x, y] = toSheet(channelCenter(z) + channelWidth(z), z);
-    if (z === TUNDRA_BOUNDS.z0) ctx.moveTo(x, y);
+    if (z === WORLD_BOUNDS.z0) ctx.moveTo(x, y);
     else ctx.lineTo(x, y);
   }
-  for (let z = TUNDRA_BOUNDS.z1; z >= TUNDRA_BOUNDS.z0 - 0.01; z -= 16)
+  for (let z = WORLD_BOUNDS.z1; z >= WORLD_BOUNDS.z0 - 0.01; z -= 16)
     ctx.lineTo(...toSheet(channelCenter(z) - channelWidth(z), z));
   ctx.closePath();
   ctx.fill();
@@ -702,30 +720,34 @@ function drawMapSheet(ctx, revealed) {
     const [x, y] = toSheet(rock.x, rock.z);
     ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
   }
-  // 区域边框
+  // 区域边框与名称
   ctx.strokeStyle = "rgba(20,40,55,.55)";
   ctx.lineWidth = 2;
   ctx.strokeRect(1, 1, MAP_SHEET.width - 2, MAP_SHEET.height - 2);
-  // 路线：一层宽的淡光加一条实线
-  const route = exploration.route;
-  if (route && route.points.length > 1) {
-    for (const [color, width] of [
-      ["rgba(255,140,70,.25)", 10],
-      [WARM, 3.4],
-    ]) {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      route.points.forEach((point, i) =>
-        i ? ctx.lineTo(...toSheet(point.x, point.z)) : ctx.moveTo(...toSheet(point.x, point.z))
-      );
-      ctx.stroke();
+  if (typeof REGION_BOUNDS === "object" && typeof REGIONS === "object") {
+    for (const region of REGIONS) {
+      const b = REGION_BOUNDS[region.id];
+      if (!b) continue;
+      const [x0, y0] = toSheet(b.x1, b.z1);
+      const [x1, y1] = toSheet(b.x0, b.z0);
+      ctx.save();
+      ctx.setLineDash([7, 9]);
+      ctx.strokeStyle = "rgba(40,70,90,.38)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.restore();
+      ctx.save();
+      ctx.font = '500 16px "Noto Serif SC", serif';
+      ctx.fillStyle = "rgba(40,70,90,.34)";
+      ctx.fillText(region.cn, x0 + 12, y0 + 24);
+      ctx.restore();
     }
   }
-  // 点位与信标
+  // 点位与信标：只画已识别（或被直接发现/点亮）的，未识别的什么都不画
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   for (const site of getMapSites()) {
+    if (!siteIsKnown(site)) continue;
     const [x, y] = toSheet(site.x, site.z);
     const done = isSiteDone(site);
     const isTarget = exploration.routeTargetId === site.id;
@@ -745,20 +767,16 @@ function drawMapSheet(ctx, revealed) {
       siteStyle(site, { done, target: isTarget, unknown: !1, scale: 2 })
     );
     ctx.restore();
-    // 只显影了出发点周围一小圈的时候，名字会被显影的边缘截断：写不全的就先不写
     ctx.font = '500 23px "Noto Serif SC", serif';
     let label = ctx.measureText(site.cn).width;
     ctx.font = "600 12.5px Manrope, sans-serif";
-    label = Math.max(label, ctx.measureText(site.en).width);
-    const [startX, startY] = toSheet(START_ZONE.x, START_ZONE.z);
-    if (revealed || Math.hypot(x + 30 + label - startX, y - startY) <= START_ZONE.radius * mapScale()) {
-      ctx.font = '500 23px "Noto Serif SC", serif';
-      ctx.fillStyle = "rgba(18,34,46,.96)";
-      ctx.fillText(site.cn, x + 26, y + 1);
-      ctx.font = "600 12.5px Manrope, sans-serif";
-      ctx.fillStyle = "rgba(40,56,68,.8)";
-      ctx.fillText(site.en, x + 26, y + 22);
-    }
+    label = Math.max(label, ctx.measureText(site.en || "").width);
+    ctx.font = '500 23px "Noto Serif SC", serif';
+    ctx.fillStyle = "rgba(18,34,46,.96)";
+    ctx.fillText(site.cn, x + 26, y + 1);
+    ctx.font = "600 12.5px Manrope, sans-serif";
+    ctx.fillStyle = "rgba(40,56,68,.8)";
+    ctx.fillText(site.en || "", x + 26, y + 22);
     // 打卡过的点，名字后面盖一个红章
     if (done && site.kind === "point") {
       ctx.save();
@@ -812,9 +830,9 @@ function drawMapSheet(ctx, revealed) {
   ctx.fillText("500 m", barX + 500 * s - 22, barY - 8);
 }
 
-// 图纸外的装饰：指北针、图名。展开前后都有。
-function drawMapChrome(ctx, revealed) {
-  const ink = revealed ? "rgba(40,56,68," : "rgba(244,240,231,";
+// 图纸外的装饰：指北针、图名。
+function drawMapChrome(ctx) {
+  const ink = "rgba(40,56,68,";
   // 指北针
   const cx = MAP_SHEET.width - 74;
   const cy = 86;
@@ -850,39 +868,37 @@ function drawMapChrome(ctx, revealed) {
   ctx.textAlign = "left";
   ctx.fillStyle = `${ink}.92)`;
   ctx.font = '300 42px "Noto Serif SC", serif';
-  ctx.fillText("冰原冻河", 36, 78);
+  ctx.fillText("极地测绘图", 36, 78);
   ctx.font = "600 13.5px Manrope, sans-serif";
   ctx.fillStyle = `${ink}.62)`;
-  ctx.fillText("FROZEN TUNDRA   ·   ICE CHART No. 01   ·   78°13′N 15°39′E", 38, 108);
-  ctx.fillText(revealed ? "极光信标已点亮 · 区域已展开" : "只有出发点附近显影 · 点亮极光信标，展开这片区域", 38, 132);
+  ctx.fillText("FROZEN HORIZON   ·   POLAR CHART No. 01   ·   78°13′N 15°39′E", 38, 108);
+  ctx.fillText("已识别的点位会标在图上；开到附近，雷达才探测得到未知信号。", 38, 132);
   ctx.font = '300 19px "Noto Serif SC", serif';
   ctx.fillStyle = `${ink}.55)`;
-  ctx.fillText("图上每格 256 米。带橙色的那条线，是雷达给你算的路线。", 38, 166);
+  ctx.fillText("图上每格 256 米。开过的地方留下显影足迹；点亮信标显影周围 900 米。", 38, 166);
 }
 
-// 右边的面板：点位清单。点一行就把那处点位设成目标。
-function drawMapPanel(revealed) {
-  const sites = getMapSites();
+// 右边的面板：已识别点位清单。点一行把该点位设为目标，再点一行取消。
+function drawMapPanel() {
+  const sites = getMapSites().filter((site) => siteIsKnown(site));
   const sub = mapUi.overlay.querySelector("#map-sub");
-  const progress = saveSystem.progress;
   if (sub)
-    sub.textContent = revealed
-      ? "点亮信标后，这片区域的轮廓和打卡点都显影了。打卡过的点，周围 500 米的老路和障碍也画了上来。"
-      : "这张图还没显影。雷达上那个一闪一闪的信号，就是极光信标。开过去，点亮它。";
+    sub.textContent =
+      "未探明的区域盖着暗色显影层。开车走过会点亮足迹；点亮信标显影周围 900 米；雷达靠近后能识别点位。";
   let html = "";
   for (const site of sites) {
     const done = isSiteDone(site);
-    if (!revealed && site.kind !== "beacon") continue;
     const isTarget = exploration.routeTargetId === site.id;
     const type = site.kind === "beacon" ? "极光信标" : POINT_TYPES[site.pointType].cn;
     const distance = Math.round(Math.hypot(site.x - vehicle.x, site.z - vehicle.z));
     const meta = done ? (site.kind === "beacon" ? "已点亮" : "已打卡") : `${(distance / 1e3).toFixed(2)} km`;
-    html += `<button type="button" class="map-row${isTarget ? " target" : ""}${done ? " done" : ""}" data-site="${site.id}"><canvas width="44" height="44"></canvas><span class="name"><b>${site.cn}</b><span>${site.en}&nbsp;&nbsp;·&nbsp;&nbsp;${type}</span></span><span class="meta">${meta}</span></button>`;
+    html += `<button type="button" class="map-row${isTarget ? " target" : ""}${done ? " done" : ""}" data-site="${site.id}"><canvas width="44" height="44"></canvas><span class="name"><b>${site.cn}</b><span>${site.en || ""}&nbsp;&nbsp;·&nbsp;&nbsp;${type}</span></span><span class="meta">${meta}</span></button>`;
   }
   if (mapUi.listEl.innerHTML !== html) {
     mapUi.listEl.innerHTML = html;
     for (const row of mapUi.listEl.querySelectorAll(".map-row")) {
       const site = sites.find((s) => s.id === row.dataset.site);
+      if (!site) continue;
       const icon = row.querySelector("canvas").getContext("2d");
       (icon.translate(22, 22),
         drawSiteGlyph(
@@ -891,18 +907,16 @@ function drawMapPanel(revealed) {
           site.kind === "beacon" ? 13 : 9,
           siteStyle(site, { done: isSiteDone(site), target: !1, unknown: !1, scale: 2.4 })
         ));
-      row.addEventListener(
-        "click",
-        () => (audio?.click(), (mapUi.pinnedId = site.id), refreshObjective(), updateRoute(), drawMapOverlay())
-      );
+      row.addEventListener("click", () => {
+        audio?.click();
+        mapUi.pinnedId = mapUi.pinnedId === site.id ? null : site.id;
+        refreshObjective();
+        drawMapOverlay();
+      });
     }
   }
-  // 面板下面那句提示，跟着显影状态换
-  if (mapUi.hintEl && mapUi.hintFor !== revealed) {
-    ((mapUi.hintFor = revealed),
-      (mapUi.hintEl.textContent = revealed
-        ? "点一处打卡点，罗盘和雷达就把它当成目标。"
-        : "开着车，看着罗盘上的暖色箭头走。信标的塔很远就能看见。"));
+  if (mapUi.hintEl) {
+    mapUi.hintEl.textContent = "点一处已发现且未完成的点位，把它设为当前目标；再点一次取消。";
   }
 }
 
@@ -925,8 +939,36 @@ updateObjective = function () {
 
 const drawMinimapBase = drawMinimap;
 drawMinimap = function () {
-  drawMinimapBase();
-  if (exploreEnabled) drawRadarOverlay();
+  if (!exploreEnabled) return drawMinimapBase();
+  drawRadarOverlay();
+};
+
+const drawCompassBase = drawCompass;
+drawCompass = function (heading) {
+  drawCompassBase(heading);
+  if (!exploreEnabled || !compassCtx || !exploration.signals?.length) return;
+  // 未知信号只在罗盘上画一道淡淡的波纹刻度（不是箭头，不显示名字和距离）
+  const ctx = compassCtx;
+  ctx.save();
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  const center = 210;
+  const scale = 195;
+  for (const signal of exploration.signals) {
+    const rel = wrapAngle(Math.atan2(-signal.dx, signal.dz) + heading);
+    const x = center + rel * scale;
+    if (x < 16 || x > 404) continue;
+    const alpha = (0.2 + 0.55 * signal.strength).toFixed(3);
+    ctx.strokeStyle = `rgba(255,179,122,${alpha})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(x, 45, 2.5 + 3.5 * signal.strength, 0, TAU);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x, 32);
+    ctx.lineTo(x, 38);
+    ctx.stroke();
+  }
+  ctx.restore();
 };
 
 const markRouteStaleBase = markRouteStale;
@@ -945,10 +987,7 @@ const runFrameWithExplore = mainLoop;
 mainLoop = function (time) {
   if (mapUi.open && vehicle) vehicle.clearInput();
   runFrameWithExplore(time);
-  if (mapUi.open && saveSystem.progress) {
-    // 显影过程中、或者隔一会儿，重画一次（车会动）
-    if (mapUi.reveal < 1 || time - mapUi.lastDrawAt > 400) drawMapOverlay();
-  }
+  if (mapUi.open && saveSystem.progress && time - mapUi.lastDrawAt > 400) drawMapOverlay();
   if (exploreEnabled) updateCoinsChip();
 };
 
@@ -974,10 +1013,8 @@ onKeyDown = function (event) {
   onKeyDownWithExplore(event);
 };
 
-// 目标一换就马上算一遍路线（只要一毫秒），地图开着的时候也画得出来。
+// 不自动算路线：目标只用于罗盘/地图/雷达上的高亮。
 const setRouteTargetBase = setRouteTarget;
 setRouteTarget = function (siteId) {
-  const before = exploration.routeTargetId;
   setRouteTargetBase(siteId);
-  if (before !== siteId && exploration.nav && vehicle) updateRoute();
 };

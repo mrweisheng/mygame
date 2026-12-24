@@ -2,9 +2,7 @@
 //
 // 存读写的逻辑都在 212-save-system.js，这里只管界面：什么时候弹出来、每个存档位显示什么、按钮按下去调谁。
 //
-// 两个入口：
-//   - 驾驶时按 Esc，或者点 HUD 右上角的存档按钮。
-//   - 开场画面的右下角（只有空存档位才看得到开场画面：有进度的存档位一进来就直接接着开）。
+// 入口：驾驶时按 Esc，或者点 HUD 右上角的存档按钮。
 //
 // 样式从代码里加，因为原版的 styles.css 要保持一字不差。面板的底子沿用 216 里地图面板的那一套（.map-panel），
 // 这里只写存档菜单自己要的几条。
@@ -247,11 +245,6 @@ function installSaveMenu() {
 .save-btn.primary { border-color: rgba(255, 179, 122, 0.55); color: var(--warm); }
 .save-btn.danger { color: rgba(255, 150, 130, 0.9); }
 .save-btn.armed { border-color: rgba(255, 120, 100, 0.8); background: rgba(255, 90, 70, 0.16); color: #ffd9d2; }
-.intro-saves { position: absolute; z-index: 3; right: clamp(26px, 4.2vw, 66px); bottom: 78px; display: flex; align-items: baseline; gap: 10px; padding: 9px 16px; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 999px; background: rgba(8, 16, 22, 0.42); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); cursor: pointer; transition: border-color 0.25s ease, background 0.25s ease, opacity 0.5s ease; }
-.intro-saves b { font-family: var(--serif); font-weight: 500; font-size: 14px; letter-spacing: 0.14em; color: rgba(255, 250, 242, 0.92); }
-.intro-saves span { font-size: 8.5px; font-weight: 600; letter-spacing: 0.18em; color: rgba(255, 250, 242, 0.5); }
-.intro-saves:hover { border-color: rgba(255, 185, 135, 0.6); background: rgba(20, 30, 38, 0.6); }
-body.leaving .intro-saves, body.driving .intro-saves { opacity: 0; pointer-events: none; }
 @media (max-width: 900px) { .save-panel { display: flex; width: min(92vw, 460px); } }
 `);
 
@@ -303,18 +296,6 @@ body.leaving .intro-saves, body.driving .intro-saves { opacity: 0; pointer-event
     else actions.insertBefore(button, actions.firstChild);
   }
 
-  // 开场画面右下角的入口
-  if (dom.intro) {
-    const button = document.createElement("button");
-    ((button.id = "btnSavesIntro"), (button.type = "button"), (button.className = "intro-saves"));
-    button.innerHTML = "<b>存档</b><span>SAVES&nbsp;&nbsp;&middot;&nbsp;&nbsp;存档位 / 导入导出</span>";
-    button.addEventListener("click", (event) => {
-      // 开场画面上点哪儿都会进游戏，这个按钮只开菜单
-      (event.stopPropagation(), event.preventDefault(), audio?.start(), audio?.click(), openSaveMenu());
-    });
-    dom.intro.appendChild(button);
-  }
-
   // 操作指南的「探索」一栏补一行
   const column = dom.help?.querySelector(".help-grid .help-col:last-child");
   if (column)
@@ -337,7 +318,7 @@ onKeyDown = function (event) {
   if (
     !event.repeat &&
     event.code === "Escape" &&
-    (gameState === "drive" || gameState === "intro") &&
+    gameState === "drive" &&
     !mapOverlayOpen() &&
     !helpOpen &&
     !finaleOpen &&

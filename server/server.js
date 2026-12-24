@@ -15,7 +15,7 @@ const { spawn } = require("child_process");
 
 const ROOT = path.resolve(__dirname, "..");
 const DIST = path.join(ROOT, "dist");
-const SAVES = path.join(ROOT, "saves");
+const SAVES = process.env.FHX_SAVES_DIR ? path.resolve(process.env.FHX_SAVES_DIR) : path.join(ROOT, "saves");
 const BACKUPS = path.join(SAVES, "backups");
 const ENTRY = "白境.html";
 const APP = "frozen-horizon";
@@ -35,7 +35,12 @@ const MIME = {
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
+  ".ogg": "audio/ogg",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".m4a": "audio/mp4",
   ".hdr": "application/octet-stream",
+  ".map": "application/json; charset=utf-8",
 };
 
 // 本地时间，形如 20261222-215317，用在备份文件名里
@@ -108,14 +113,19 @@ function listSaves(savesDir) {
     let summary = {};
     try {
       const save = JSON.parse(fs.readFileSync(file, "utf8"));
+      const prof = save.profile || null;
+      const packs = save.packs || null;
+      const cur = prof && packs ? (packs[prof.currentPackId] || Object.values(packs)[0] || {}) : null;
       summary = {
         updatedAt: save.updatedAt ?? null,
         playTime: save.playTime ?? 0,
-        distance: save.distance ?? 0,
-        coins: save.coins ?? 0,
-        landmarks: Array.isArray(save.landmarks) ? save.landmarks.length : 0,
-        beacons: Array.isArray(save.beacons) ? save.beacons.length : 0,
-        checkIns: Array.isArray(save.checkIns) ? save.checkIns.length : 0,
+        distance: cur ? cur.distance ?? 0 : save.distance ?? 0,
+        coins: prof ? prof.coins ?? 0 : save.coins ?? 0,
+        landmarks: cur ? (Array.isArray(cur.discovered) ? cur.discovered.length : 0) : Array.isArray(save.landmarks) ? save.landmarks.length : 0,
+        beacons: cur ? (Array.isArray(cur.beacons) ? cur.beacons.length : 0) : Array.isArray(save.beacons) ? save.beacons.length : 0,
+        checkIns: cur ? (Array.isArray(cur.checkIns) ? cur.checkIns.length : 0) : Array.isArray(save.checkIns) ? save.checkIns.length : 0,
+        worldTime: prof && Number.isFinite(prof.worldTime) ? prof.worldTime : null,
+        achievements: prof && Array.isArray(prof.achievements) ? prof.achievements.length : 0,
       };
     } catch {}
     slots.push({ slot, exists: true, summary });
@@ -163,8 +173,15 @@ function writeSaveAtomic(file, text) {
   fs.renameSync(temp, file);
 }
 
-async function handleApi(req, res, pathname, savesDir) {
-  if (pathname === "/api/health") return sendJson(res, 200, { ok: true, app: APP, version: 1 });
+async function handleApi(req, res, pathname, savesDir, instance) {
+  if (pathname === "/api/health") {
+    const info = instance.info ? instance.info() : {};
+    return sendJson(res, 200, { ok: true, app: APP, version: 2, ...info });
+  }
+  if (pathname === "/api/build") {
+    const info = instance.info ? instance.info() : {};
+    return sendJson(res, 200, { ok: true, buildId: info.buildId ?? null });
+  }
   if (pathname === "/api/saves") return sendJson(res, 200, { ok: true, slots: listSaves(savesDir) });
 
   const match = /^\/api\/saves\/([1-9]\d*)$/.exec(pathname);
@@ -205,7 +222,10 @@ async function handleApi(req, res, pathname, savesDir) {
   throw new HttpError(405, "不支持的请求方法");
 }
 
-function serveStatic(req, res, pathname, distDir) {
+const DEV_RELOAD_SNIPPET = (buildId) =>
+  `<script>(()=>{let id=${JSON.stringify(buildId || "")};setInterval(()=>{fetch("/api/build").then(r=>r.json()).then(d=>{if(d&&d.buildId&&id&&d.buildId!==id)location.reload()}).catch(()=>{})},1500)})();</script>`;
+
+function serveStatic(req, res, pathname, distDir, { devReloadId } = {}) {
   let relative = decodeURIComponent(pathname);
   if (relative === "/" || relative === "/index.html") relative = `/${ENTRY}`;
   const file = path.resolve(distDir, `.${relative}`);
@@ -218,6 +238,13 @@ function serveStatic(req, res, pathname, distDir) {
     throw new HttpError(404, "文件不存在");
   }
   if (!stat.isFile()) throw new HttpError(404, "文件不存在");
+  const isEntry = file === path.join(distDir, ENTRY);
+  if (isEntry && devReloadId !== undefined) {
+    // 开发模式：把最新 buildId 写进轮询脚本，重新构建后页面自动刷新
+    const html = fs.readFileSync(file, "utf8").replace("</body>", `${DEV_RELOAD_SNIPPET(devReloadId)}</body>`);
+    res.writeHead(200, { "Content-Type": MIME[".html"], "Cache-Control": "no-store", "Content-Length": Buffer.byteLength(html) });
+    return res.end(html);
+  }
 
   const headers = {
     "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream",
@@ -235,15 +262,17 @@ function serveStatic(req, res, pathname, distDir) {
 }
 
 // 建一个服务实例。savesDir / distDir 可以换，测试时用临时目录。
-function createServer({ savesDir = SAVES, distDir = DIST } = {}) {
+// instance.info() 返回 { pid, buildId, instanceId, dev } 等，写进 /api/health。
+function createServer({ savesDir = SAVES, distDir = DIST, instance = {} } = {}) {
   return http.createServer(async (req, res) => {
     try {
       if (!isLocalRequest(req)) throw new HttpError(403, "只接受本机页面的请求");
       const pathname = new URL(req.url, "http://localhost").pathname;
-      if (pathname.startsWith("/api/")) await handleApi(req, res, pathname, savesDir);
+      const info = typeof instance.info === "function" ? instance.info() : {};
+      if (pathname.startsWith("/api/")) await handleApi(req, res, pathname, savesDir, instance);
       else {
         if (req.method !== "GET" && req.method !== "HEAD") throw new HttpError(405, "不支持的请求方法");
-        serveStatic(req, res, pathname, distDir);
+        serveStatic(req, res, pathname, distDir, info.dev ? { devReloadId: info.buildId } : {});
       }
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
@@ -254,15 +283,15 @@ function createServer({ savesDir = SAVES, distDir = DIST } = {}) {
   });
 }
 
-// 没有打包好的游戏就现场打一份（需要先 npm install 装好构建工具）
-async function ensureGameBuilt() {
-  if (fs.existsSync(path.join(DIST, ENTRY))) return;
-  console.log("没有找到打包好的游戏，正在打包……");
-  const { build } = require(path.join(ROOT, "tools", "build"));
-  const { html } = await build({ minify: false });
-  fs.mkdirSync(DIST, { recursive: true });
-  fs.writeFileSync(path.join(DIST, ENTRY), html);
-  console.log("打包完成。");
+// 没有打包好的游戏、或源码比 dist 新，就现场打一份（需要先 npm install 装好构建工具）
+async function ensureGameBuilt({ force = false, distDir = DIST } = {}) {
+  const buildInfo = require(path.join(ROOT, "tools", "build-info"));
+  if (!force && buildInfo.isBuildFresh(distDir)) return buildInfo.readBuildInfo(distDir);
+  console.log(force ? "正在重新打包……" : "没有找到最新打包，正在打包……");
+  const { buildToDisk } = require(path.join(ROOT, "tools", "build"));
+  const out = await buildToDisk({ minify: false, distDir });
+  console.log(`打包完成（buildId ${out.buildId}）。`);
+  return out;
 }
 
 function openBrowser(url) {
@@ -290,12 +319,14 @@ async function start() {
   const wantedPort = portFlag >= 0 ? Number(args[portFlag + 1]) : Number(process.env.PORT) || 8787;
 
   fs.mkdirSync(BACKUPS, { recursive: true });
-  await ensureGameBuilt().catch((err) => {
+  let built;
+  await ensureGameBuilt().then((info) => (built = info)).catch((err) => {
     console.error("打包失败。请在项目目录运行 npm install 后重试。\n", err?.message || err);
     process.exit(1);
   });
 
-  const server = createServer();
+  const instanceId = `${process.pid}-${Date.now()}`;
+  const server = createServer({ instance: { info: () => ({ pid: process.pid, buildId: built?.buildId ?? null, instanceId }) } });
   let port = wantedPort;
   for (;;) {
     try {
@@ -318,7 +349,7 @@ async function start() {
   if (!noOpen) openBrowser(url);
 }
 
-module.exports = { createServer, listSaves };
+module.exports = { createServer, listSaves, listen, ensureGameBuilt, openBrowser };
 
 if (require.main === module) {
   start().catch((err) => {

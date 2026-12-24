@@ -109,9 +109,12 @@ const inBounds = (x, z, margin = 0) =>
 }
 
 // ---- 点位 ----
-const sites = getMapSites();
+const allSites = getMapSites();
+// 下面的老测试只针对冰原区；全图规模另加一条断言。
+const sites = allSites.filter((site) => site.region === "tundra");
 const points = sites.filter((site) => site.kind === 'point');
 const beacons = sites.filter((site) => site.kind === "beacon");
+check('全图有 24 个打卡点和 3 座信标（每区 8 + 1）', allSites.filter((s) => s.kind === "point").length === 24 && allSites.filter((s) => s.kind === "beacon").length === 3);
 check('冰原区放了 8 个打卡点和 1 座信标', points.length === 8 && beacons.length === 1, sites.map((site) => site.id));
 check('打卡点的编号和 211 的表对得上', points.every((site) => CHECK_POINTS.some((point) => point.id === site.id && point.x === site.x && point.z === site.z)));
 check('所有点位都在冰原区范围内', sites.every((site) => inBounds(site.x, site.z, 60)));

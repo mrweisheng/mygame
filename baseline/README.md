@@ -70,3 +70,15 @@
 - 游戏按设备像素比放大画布（上限 1.6 倍）：Windows 缩放 125% 时，1920×1080 的窗口会画成 2400×1350，多渲染约 56% 的像素。上面表格里 2400×1350 就是这种情况。
 
 这个数字来自内置浏览器，Chrome 里可能略有出入，但量级一致。
+
+## Expedition 新运行时视觉基线（`baseline/expedition/`）
+
+- 两张地图共 20 个固定机位画布截图（1258×622、Chrome 无界面、`?pack=frost` 12 个 / `?pack=autumn` 8 个；覆盖冰原 6 个区域与秋谷三区），由 `npm run check:visual -- --update` 重新生成；更新前必须人工过目截图。
+- 比对口径：平均通道差 ≤ 7，且单像素任一通道差 > 24 的像素占比 ≤ 6%；同时检查 draw calls 800 / triangles 1.2M / geometries 800 / textures 56 预算（`FHX.ART.budgets`，地图扩到 60+24 个点位后的上限）。
+- 截图前会 `__icefield.setWeather('clear')`、关闭动态分辨率、固定高画质，并 `setHold(true)` 冻结车辆物理、等待地形队列连续为空，保证可复现。
+- 画面会动（飘雪、旗帜、水面、落叶），阈值是宽松的；改动美术令牌/着色器/植被/水面后属于预期差异，确认截图后用 `--update` 更新基线。
+
+## 大气系统对照（`npm run check:atmosphere`）
+
+- 同一地点（金秋河谷明镜湖观景向）输出 4 季正午 + 秋日清晨/正午/黄昏/夜晚 + 冬日黄昏截图到 `tools/_atmosphere/`，用于人工对比“时间 × 季节 × 天气”的氛围差异；同时断言太阳高度排序、时间流速（48 分钟/天）、四季粒子（花瓣/花粉/落叶/飘雪）、冬季暴雪与强制极夜。
+- `check:visual` 的固定机位会先 `setSeason('autumn') + setClock(17.2) + setTimeFrozen(true) + setWeather('clear')`，保证与基线可复现；改时段/季节令牌后属于预期差异，人工过目后用 `--update` 重拍。

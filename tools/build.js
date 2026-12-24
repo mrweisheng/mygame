@@ -10,8 +10,12 @@ const ASSETS = path.join(ROOT, 'assets');
 const DIST = path.join(ROOT, 'dist');
 const OUTPUT_NAME = '白境.html';
 
+function fragmentPath(f) {
+  return f.base === 'src' ? path.join(SRC, f.file) : path.join(JS_DIR, f.file);
+}
+
 function readFragment(f) {
-  const text = fs.readFileSync(path.join(JS_DIR, f.file), 'utf8');
+  const text = fs.readFileSync(fragmentPath(f), 'utf8');
   // 每个分片第一行是说明注释，拼接时去掉。
   const nl = text.indexOf('\n');
   return text.slice(nl + 1);
@@ -67,12 +71,18 @@ function buildCss() {
   });
 }
 
+// 新功能样式单独放在 styles-new.css，追加在原版样式之后；原版样式仍单独参与等价校验。
+function buildNewCss() {
+  const file = path.join(SRC, 'styles-new.css');
+  return fs.existsSync(file) ? `\n${fs.readFileSync(file, 'utf8')}` : '';
+}
+
 async function build({ minify = false } = {}) {
   const template = fs.readFileSync(path.join(SRC, 'index.html'), 'utf8');
   let script = wrapIife(assembleBody());
   if (minify) script = await minifyScript(script);
   const html = template
-    .replace('/*__STYLES__*/', () => buildCss())
+    .replace('/*__STYLES__*/', () => buildCss() + buildNewCss())
     .replace('/*__ASSETS__*/', () => `window.__FROZEN_ASSETS=${JSON.stringify(buildAssets())};`)
     .replace('/*__SCRIPT__*/', () => script);
   return { html, script };
@@ -90,22 +100,47 @@ function buildPage(page) {
     .replace(/<script src="\.\/([^"]+)"><\/script>/g, (whole, file) => `<script>\n${read(file)}\n</script>`);
 }
 
-module.exports = { ROOT, SRC, JS_DIR, ASSETS, DIST, OUTPUT_NAME, FRAGMENTS, PAGES, readFragment, assembleBody, wrapIife, minifyScript, buildAssets, buildCss, build, buildPage };
+// 把构建结果写到 dist/，并写构建清单。返回 buildId 与体积，给启动器 / 测试用。
+async function buildToDisk({ minify = false, distDir = DIST, root = ROOT } = {}) {
+  const { html, script } = await build({ minify });
+  fs.mkdirSync(distDir, { recursive: true });
+  const outputs = [];
+  const entry = path.join(distDir, OUTPUT_NAME);
+  fs.writeFileSync(entry, html);
+  outputs.push(OUTPUT_NAME);
+  for (const page of PAGES) {
+    const pageOut = path.join(distDir, page.out);
+    fs.writeFileSync(pageOut, buildPage(page));
+    outputs.push(page.out);
+  }
+  const auditionSamples = path.join(root, 'src', 'audition', 'samples');
+  if (fs.existsSync(auditionSamples)) {
+    fs.cpSync(auditionSamples, path.join(distDir, 'audition-samples'), { recursive: true });
+  }
+  const info = require('./build-info');
+  const fingerprint = info.computeSourceFingerprint(root);
+  const buildInfo = {
+    buildId: fingerprint.slice(0, 16),
+    fingerprint,
+    builtAt: new Date().toISOString(),
+    minify: !!minify,
+    scriptBytes: Buffer.byteLength(script),
+    htmlBytes: Buffer.byteLength(html),
+    outputs,
+  };
+  info.writeBuildInfo(distDir, buildInfo);
+  return { buildId: buildInfo.buildId, ...buildInfo };
+}
+
+module.exports = { ROOT, SRC, JS_DIR, ASSETS, DIST, OUTPUT_NAME, FRAGMENTS, PAGES, fragmentPath, readFragment, assembleBody, wrapIife, minifyScript, buildAssets, buildCss, build, buildPage, buildToDisk };
 
 if (require.main === module) {
   const minify = process.argv.includes('--minify');
-  build({ minify })
-    .then(({ html }) => {
-      fs.mkdirSync(DIST, { recursive: true });
-      const size = (text) => `${(Buffer.byteLength(text) / 1048576).toFixed(1)} MB`;
-      const out = path.join(DIST, OUTPUT_NAME);
-      fs.writeFileSync(out, html);
-      console.log(`已生成 ${out}（${minify ? '压缩版' : '开发版'}，${size(html)}）`);
-      for (const page of PAGES) {
-        const pageOut = path.join(DIST, page.out);
-        fs.writeFileSync(pageOut, buildPage(page));
-        console.log(`已生成 ${pageOut}`);
-      }
+  buildToDisk({ minify })
+    .then((out) => {
+      const size = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+      console.log(`已生成 ${path.join(DIST, OUTPUT_NAME)}（${minify ? '压缩版' : '开发版'}，${size(out.htmlBytes)}，buildId ${out.buildId}）`);
+      for (const rel of out.outputs.slice(1)) console.log(`已生成 ${path.join(DIST, rel)}`);
     })
     .catch((err) => {
       console.error(err);

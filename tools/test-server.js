@@ -7,7 +7,7 @@ const path = require("path");
 const { createServer } = require("../server/server");
 
 const savesDir = fs.mkdtempSync(path.join(os.tmpdir(), "frozen-horizon-saves-"));
-const server = createServer({ savesDir });
+const server = createServer({ savesDir, instance: { info: () => ({ pid: process.pid, buildId: "test-build", instanceId: "test-instance" }) } });
 let passed = 0;
 
 function check(name, condition, detail) {
@@ -41,6 +41,9 @@ const save = (extra = {}) => ({ version: 1, updatedAt: 1, coins: 7, landmarks: [
   // 健康检查：游戏靠它判断「是不是从本地服务打开的」
   const health = await json("GET", "/api/health");
   check("健康检查", health.status === 200 && health.data.ok && health.data.app === "frozen-horizon");
+  check("健康检查带实例信息供单实例复用", health.data.version === 2 && health.data.pid === process.pid && health.data.buildId === "test-build" && health.data.instanceId === "test-instance");
+  const build = await json("GET", "/api/build");
+  check("构建号接口", build.status === 200 && build.data.buildId === "test-build");
 
   // 空存档位
   let res = await json("GET", "/api/saves");

@@ -2,7 +2,7 @@
 //
 // 进度数据结构和规则（打卡、金币、配件、成就）在 211-progression.js；这一片负责「存在哪、什么时候存、发生了事怎么提示」。
 // 老代码一行不改，挂接全靠在外面重新赋值老函数：
-//   - 启动（boot）完成之后读存档。有存档就直接接着上次的位置开，没有才播开场。
+//   - 启动（boot）完成之后读存档。有存档就直接接着上次的位置开，没有也是直接进入驾驶。
 //   - 主循环（mainLoop）每帧调一次 saveTick：累计游玩时长，给自动保存计时，定期检查成就。
 //   - 发现地标、切视角、开关灯、静音、进极夜之后标记「有改动」，两秒后存一次。
 //   - 关闭或隐藏页面时存一次。
@@ -48,12 +48,25 @@ function migrateProgress(raw) {
   const tires = PART_BY_ID[parts.tires];
   progress.parts.tires = tires && tires.kind === "tires" && progress.parts.owned.includes(tires.id) ? tires.id : "at";
   progress.parts.snorkel = parts.snorkel === true && progress.parts.owned.includes("snorkel");
+  const winch = object(parts.winch);
+  progress.parts.winch = { 1: Math.floor(count(winch[1])), 2: Math.floor(count(winch[2])), 3: Math.floor(count(winch[3])) };
   progress.beacons = knownIds(raw.beacons, BEACON_BY_ID);
   progress.checkIns = knownIds(raw.checkIns, POINT_BY_ID);
   progress.regionsComplete = knownIds(raw.regionsComplete, REGION_BY_ID);
   progress.achievements = knownIds(raw.achievements, ACHIEVEMENT_BY_ID);
   progress.flags = idList(raw.flags);
-  progress.stats = { rescues: count(stats.rescues), photos: count(stats.photos) };
+  progress.stats = { rescues: count(stats.rescues), photos: count(stats.photos), commissions: count(stats.commissions) };
+  const discoveries = object(raw.discoveries);
+  const known = object(discoveries.known);
+  progress.discoveries = {
+    known: { checkins: knownIds(known.checkins, POINT_BY_ID), beacons: knownIds(known.beacons, BEACON_BY_ID) },
+    revealed: typeof discoveries.revealed === "string" ? discoveries.revealed : "",
+  };
+  const tasks = object(raw.tasks);
+  progress.tasks = {
+    active: typeof tasks.active === "string" ? tasks.active : null,
+    completed: idList(tasks.completed),
+  };
   progress.rng = Number.isInteger(raw.rng) && raw.rng >= 0 && raw.rng <= 0xffffffff ? raw.rng : progress.rng;
   progress.landmarks = idList(raw.landmarks).filter((id) => landmarks.some((mark) => mark.id === id));
   progress.settings = {
@@ -66,6 +79,17 @@ function migrateProgress(raw) {
     : null;
   progress.nightUnlocked = raw.nightUnlocked === true;
   progress.isNight = raw.isNight === true;
+  progress.photos = (Array.isArray(raw.photos) ? raw.photos : [])
+    .filter((p) => p && typeof p.image === "string" && p.image.startsWith("data:image/") && typeof p.id === "string")
+    .slice(-40)
+    .map((p) => ({
+      id: p.id,
+      cn: typeof p.cn === "string" ? p.cn : "",
+      at: Number.isFinite(p.at) ? p.at : Date.now(),
+      x: Number.isFinite(p.x) ? p.x : 0,
+      z: Number.isFinite(p.z) ? p.z : 0,
+      image: p.image,
+    }));
   return progress;
 }
 
@@ -211,6 +235,16 @@ function showNextToast() {
   setTimeout(showNextToast, item.ms + 250);
 }
 
+// 成就反馈音排队：连续解锁时至少隔 1.2 秒
+let achievementSoundAt = 0;
+function queueAchievementSound(category) {
+  if (typeof audio === "undefined") return;
+  const now = performance.now();
+  const at = Math.max(now + 60, achievementSoundAt);
+  achievementSoundAt = at + 1200;
+  setTimeout(() => audio?.achievement?.(category), at - now);
+}
+
 // 把进度事件变成提示。打卡仪式镜头、音效以后也加在这里。
 function announceProgressEvents(events) {
   const texts = [];
@@ -227,6 +261,7 @@ function announceProgressEvents(events) {
         break;
       case "achievement":
         texts.push(`成就 · ${event.cn}　+${event.coins}`);
+        queueAchievementSound(event.category);
         break;
       case "region-complete":
         texts.push(`${event.cn} 的打卡点已集齐　+${REGION_COMPLETE_COINS}`);
@@ -237,9 +272,15 @@ function announceProgressEvents(events) {
       case "equip":
         texts.push(`已换上 · ${event.cn}`);
         break;
+      case "commission":
+        texts.push(`委托完成　+${event.reward} 金币`);
+        break;
+      case "merge":
+        texts.push(`合成成功 · ${event.cn} Lv${event.fromTier}→Lv${event.toTier}`);
+        break;
       case "coins":
-        // 打卡、信标、成就、集齐的金币已经写在各自的提示里了
-        if (!["check-in", "beacon", "achievement", "region-complete"].includes(event.reason)) {
+        // 打卡、信标、成就、集齐、委托的金币已经写在各自的提示里了
+        if (!["check-in", "beacon", "achievement", "region-complete", "commission"].includes(event.reason)) {
           texts.push(`+${event.amount} 金币`);
         }
         break;
@@ -263,7 +304,7 @@ function markProgressChanged() {
   if (saveSystem.backend !== "off" && saveSystem.progress) saveSystem.changeSaveIn = CHANGE_SAVE_DELAY;
 }
 
-// 把读到的进度套到游戏上。返回 true 表示玩家已经开过车，应该直接接着上次的位置开（不播开场）。
+// 把读到的进度套到游戏上。返回 true 表示玩家已经开过车，应该接着上次的位置开。
 function applyProgress(progress) {
   saveSystem.progress = progress;
   saveSystem.playTime = progress.playTime;
@@ -291,7 +332,7 @@ function resumeFromProgress() {
   }
 }
 
-// 启动完成、开场画面刚出来的时候调用：判断存档后端，读档，决定接着开还是播开场。
+// 启动完成之后调用：判断存档后端，读档，接着上次的位置开；没有存档就直接从出发点开始。
 async function onGameStarted() {
   saveSystem.backend = await detectSaveBackend();
   if (saveSystem.backend === "off") return;
@@ -299,7 +340,10 @@ async function onGameStarted() {
   const progress = migrateProgress(stored);
   const resume = applyProgress(progress || createProgress());
   if (resume) resumeFromProgress();
-  else if (saveSystem.backend === "browser") saveSystem.browserHintIn = 6;
+  else {
+    updateObjective();
+    if (saveSystem.backend === "browser") saveSystem.browserHintIn = 6;
+  }
 }
 
 // 导出 / 导入：给「不是从本地服务打开」的情况兜底。存档是一个 JSON 文件。
@@ -340,9 +384,40 @@ async function deleteProgress() {
 
 // ---- 挂接：重新赋值老函数。新分片的顶层名字不能和老分片重复，校验脚本会查。 ----
 
+// 原版 200-ui-and-input.js 的 initUi 仍会绑定这两个元素（老分片一字不改），
+// 这里补不可见的空占位，让页面不再显示任何照片开场，同时老代码不报错。
+function ensureOpeningStubs() {
+  if (!byId("intro")) {
+    const placeholder = document.createElement("div");
+    placeholder.id = "intro";
+    placeholder.hidden = true;
+    placeholder.style.display = "none";
+    document.body.appendChild(placeholder);
+  }
+  if (!byId("enterBtn")) {
+    const placeholder = document.createElement("button");
+    placeholder.id = "enterBtn";
+    placeholder.type = "button";
+    placeholder.hidden = true;
+    placeholder.style.display = "none";
+    document.body.appendChild(placeholder);
+  }
+}
+ensureOpeningStubs();
+
+// 加载时把状态文字里的「照片/底片」说法换成游戏说法。
+const setProgressBase = setProgress;
+setProgress = function (value, status) {
+  const text =
+    status === "底片冲洗完成" ? "加载完成 · 正在进入冰原" : status === "底片冲洗失败" ? "启动失败" : status;
+  setProgressBase(value, text);
+};
+
 const startGame = boot;
 boot = async function () {
   await startGame();
+  // 不播任何照片开场：加载完成直接进入驾驶（有存档时 onGameStarted 会把车挪回上次的位置）。
+  if (gameState === "intro") skipIntro();
   await onGameStarted();
 };
 

@@ -15,7 +15,7 @@ const fs = require('fs');
 const path = require('path');
 const t = require('@babel/types');
 const { readOriginal, parseOriginal, parseToplevel } = require('./lib/original');
-const { FRAGMENTS, JS_DIR, readFragment, assembleBody, wrapIife, buildCss, buildAssets } = require('./build');
+const { FRAGMENTS, readFragment, fragmentPath, assembleBody, wrapIife, buildCss, buildAssets } = require('./build');
 const { applyRenames, VENDOR_NAMES, VENDOR_FORMAT } = require('./rename');
 const { canonicalize } = require('./canonicalize');
 
@@ -78,7 +78,7 @@ function checkNewFragments() {
   const taken = declaredNames(originalPart.program.body[0].expression.callee.body.body);
   const owners = new Map();
   for (const f of added) {
-    const raw = fs.readFileSync(path.join(JS_DIR, f.file), 'utf8');
+    const raw = fs.readFileSync(fragmentPath(f), 'utf8');
     if (!raw.startsWith('//')) problems.push('新分片第一行必须是说明注释：' + f.file);
     const ast = parser.parse(raw.slice(raw.indexOf('\n') + 1), { sourceType: 'script' });
     for (const name of declaredNames(ast.program.body)) {

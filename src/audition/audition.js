@@ -156,6 +156,9 @@ async function loadSmplr() {
   throw new Error("下载音频库失败，请检查网络后重试");
 }
 
+// Soundfont 音色改为本地文件（由构建脚本从 src/audition/samples 复制到 dist/audition-samples），不再依赖外网。
+const soundfontUrl = (name) => `./audition-samples/${name}-ogg.js`;
+
 // 采样乐器。第一次用到才下载。bus：接到哪个声部。
 const INSTRUMENTS = {
   piano: {
@@ -168,10 +171,10 @@ const INSTRUMENTS = {
         notesToLoad: { notes: Array.from({ length: 69 }, (_, i) => 28 + i), velocityRange: [1, 127] },
       }),
   },
-  strings: { label: "弦乐", bus: "pad", create: (s, ctx, options) => s.Soundfont(ctx, { ...options, instrument: "string_ensemble_1" }) },
+  strings: { label: "弦乐", bus: "pad", create: (s, ctx, options) => s.Soundfont(ctx, { ...options, instrumentUrl: soundfontUrl("string_ensemble_1") }) },
   bass: { label: "低音提琴", bus: "bass", create: (s, ctx, options) => s.Smolken(ctx, { ...options, instrument: "Pizzicato" }) },
-  glock: { label: "钟琴", bus: "sparkle", create: (s, ctx, options) => s.Soundfont(ctx, { ...options, instrument: "glockenspiel" }) },
-  celesta: { label: "钢片琴", bus: "sparkle", create: (s, ctx, options) => s.Soundfont(ctx, { ...options, instrument: "celesta" }) },
+  glock: { label: "钟琴", bus: "sparkle", create: (s, ctx, options) => s.Soundfont(ctx, { ...options, instrumentUrl: soundfontUrl("glockenspiel") }) },
+  celesta: { label: "钢片琴", bus: "sparkle", create: (s, ctx, options) => s.Soundfont(ctx, { ...options, instrumentUrl: soundfontUrl("celesta") }) },
 };
 
 function progressText() {

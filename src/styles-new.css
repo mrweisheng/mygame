@@ -1,0 +1,13 @@
+/* 新功能样式：追加在原版 styles.css 之后。原版样式保持不动，方便等价校验。 */
+
+.loader-inner {
+  width: min(420px, 86vw);
+}
+.loader-tip {
+  margin-top: 24px;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  line-height: 1.9;
+  color: rgba(255, 255, 255, 0.34);
+}

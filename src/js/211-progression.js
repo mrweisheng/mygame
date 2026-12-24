@@ -91,6 +91,16 @@ const PARTS = [
     risk: {},
     desc: "A 柱上的进气管。能过深一点的浅滩。",
   },
+  {
+    id: "winch",
+    cn: "绞盘",
+    en: "WINCH",
+    kind: "winch",
+    price: 200,
+    speed: 1,
+    risk: {},
+    desc: "前保险杠绞索盘。两件同阶可合成下一阶：10 m → 20 m → 30 m。",
+  },
 ];
 const PART_BY_ID = Object.fromEntries(PARTS.map((part) => [part.id, part]));
 
@@ -111,8 +121,8 @@ const REGION_BY_ID = Object.fromEntries(REGIONS.map((region) => [region.id, regi
 
 const BEACONS = [
   { id: "beacon-tundra", region: "tundra", cn: "冰原信标", en: "TUNDRA BEACON", x: -40, z: 520 },
-  { id: "beacon-glacier", region: "glacier", cn: "冰川信标", en: null, x: null, z: null },
-  { id: "beacon-plains", region: "plains", cn: "平原信标", en: null, x: null, z: null },
+  { id: "beacon-glacier", region: "glacier", cn: "冰川信标", en: "GLACIER BEACON", x: 0, z: 2700 },
+  { id: "beacon-plains", region: "plains", cn: "平原信标", en: "GRAVEL PLAINS BEACON", x: -2100, z: 560 },
 ];
 const BEACON_BY_ID = Object.fromEntries(BEACONS.map((beacon) => [beacon.id, beacon]));
 
@@ -154,10 +164,28 @@ const CHECK_POINTS = [
     z: 1282,
   },
   { id: "arch", region: "tundra", type: "challenge", cn: "冰拱", en: "ICE ARCH", landmark: "arch", x: -94, z: 1626 },
+  // ---- 山地冰川：3 风景 / 2 遗迹 / 3 挑战 ----
+  { id: "glacier-lake", region: "glacier", type: "scenic", cn: "冰川湖", en: "GLACIER LAKE", landmark: null, x: -360, z: 3050 },
+  { id: "ice-tongue", region: "glacier", type: "scenic", cn: "冰舌", en: "ICE TONGUE", landmark: null, x: 320, z: 3080 },
+  { id: "snow-col", region: "glacier", type: "scenic", cn: "雪峰垭口", en: "SNOW COL", landmark: null, x: 60, z: 3860 },
+  { id: "cable-station", region: "glacier", type: "ruin", cn: "废弃缆车站", en: "CABLE STATION", landmark: null, x: 610, z: 3420 },
+  { id: "old-camp", region: "glacier", type: "ruin", cn: "旧观测营地", en: "OLD CAMP", landmark: null, x: -560, z: 4160 },
+  { id: "icefall", region: "glacier", type: "challenge", cn: "冰瀑陡坡", en: "ICEFALL SLOPE", landmark: null, x: 180, z: 3540 },
+  { id: "scree-ridge", region: "glacier", type: "challenge", cn: "乱石刃脊", en: "SCREE RIDGE", landmark: null, x: 420, z: 4260 },
+  { id: "crevasses", region: "glacier", type: "challenge", cn: "冰裂缝群", en: "CREVASSES", landmark: null, x: -700, z: 3380 },
+  // ---- 砂砾平原：3 风景 / 3 遗迹 / 2 挑战 ----
+  { id: "braided-river", region: "plains", type: "scenic", cn: "辫状河道", en: "BRAIDED RIVER", landmark: null, x: -2300, z: 220 },
+  { id: "whale-bones", region: "plains", type: "scenic", cn: "鲸骨滩", en: "WHALE BONES", landmark: null, x: -1650, z: 1220 },
+  { id: "ochre-mesa", region: "plains", type: "scenic", cn: "赭石台地", en: "OCHRE MESA", landmark: null, x: -2650, z: -120 },
+  { id: "sunken-station", region: "plains", type: "ruin", cn: "沉降气象站", en: "SUNKEN STATION", landmark: null, x: -1420, z: 780 },
+  { id: "ancient-camp", region: "plains", type: "ruin", cn: "古营地", en: "ANCIENT CAMP", landmark: null, x: -2460, z: 1640 },
+  { id: "mine-cart", region: "plains", type: "ruin", cn: "废弃矿斗", en: "MINE CART", landmark: null, x: -2880, z: 840 },
+  { id: "soft-dunes", region: "plains", type: "challenge", cn: "软砾沙丘", en: "SOFT DUNES", landmark: null, x: -1950, z: 1960 },
+  { id: "dry-bed", region: "plains", type: "challenge", cn: "碎石干河床", en: "DRY BED", landmark: null, x: -2760, z: 1880 },
 ];
 const POINT_BY_ID = Object.fromEntries(CHECK_POINTS.map((point) => [point.id, point]));
 
-const SAVE_VERSION = 1; // 存档版本。改结构时加一，并在 212 的 migrateProgress 里补上迁移
+const SAVE_VERSION = 2; // 存档版本。改结构时加一，并在 212 的 migrateProgress 里补上迁移
 
 // 数值（待调）
 const BEACON_COINS = 100;
@@ -306,6 +334,22 @@ const ACHIEVEMENTS = [
     coins: 100,
     when: (p) => p.parts.owned.length >= PARTS.length,
   },
+  {
+    id: "first-commission",
+    cn: "路见不平",
+    desc: "完成第 1 个途中委托",
+    category: "collect",
+    coins: 40,
+    when: (p) => (p.stats.commissions || 0) >= 1,
+  },
+  {
+    id: "five-commissions",
+    cn: "一路同行",
+    desc: "完成 5 个途中委托",
+    category: "collect",
+    coins: 80,
+    when: (p) => (p.stats.commissions || 0) >= 5,
+  },
 ];
 const ACHIEVEMENT_BY_ID = Object.fromEntries(ACHIEVEMENTS.map((achievement) => [achievement.id, achievement]));
 
@@ -318,19 +362,25 @@ function createProgress(now = Date.now()) {
     playTime: 0, // 累计游玩秒数
     distance: 0, // 累计里程，米
     coins: 0,
-    parts: { owned: ["at"], tires: "at", snorkel: false },
+    parts: { owned: ["at"], tires: "at", snorkel: false, winch: { 1: 0, 2: 0, 3: 0 } },
+    discoveries: {
+      known: { checkins: [], beacons: [] }, // 已被雷达识别（或在点亮信标时一起标记）的点位与信标
+      revealed: "", // 显影位图 base64：冰原区按 32 m 一格
+    },
+    tasks: { active: null, completed: [] }, // 途中委托：同时最多 1 个进行中
     beacons: [], // 已点亮的极光信标编号
     checkIns: [], // 已打卡的打卡点编号
     regionsComplete: [], // 打卡点已集齐的区域
     achievements: [], // 已达成的成就编号
     flags: [], // 一次性标记，给成就用
-    stats: { rescues: 0, photos: 0 }, // 统计
+    stats: { rescues: 0, photos: 0, commissions: 0 }, // rescues 只记 R 键呼救；commissions 是完成的途中委托数
     rng: (now ^ (now >>> 32)) >>> 0, // 随机数状态：打滑、配件解锁都从这里取，读档后序列不变
     landmarks: [], // 原版六处地标里已经发现的
     settings: { muted: false, lights: true, camera: "chase" },
     player: null, // 上次停车的位置 { x, z, heading }
     nightUnlocked: false,
     isNight: false,
+    photos: [], // 日志接触印样：{ id, cn, at, x, z, image(JPEG data URL) }
   };
 }
 
@@ -351,16 +401,35 @@ function gainCoins(progress, events, amount, reason) {
   events.push({ type: "coins", amount, reason, total: progress.coins });
 }
 
-// 按 chance 的概率解锁一件随机未拥有的配件。配件都齐了就改给金币。
+function ensureWinchStock(progress) {
+  const parts = progress.parts || (progress.parts = {});
+  if (!parts.winch || typeof parts.winch !== "object") parts.winch = { 1: 0, 2: 0, 3: 0 };
+  for (const tier of [1, 2, 3]) if (!Number.isFinite(parts.winch[tier])) parts.winch[tier] = 0;
+  return parts.winch;
+}
+function getWinchTier(progress) {
+  const winch = progress?.parts?.winch || {};
+  if (winch[3] > 0) return 3;
+  if (winch[2] > 0) return 2;
+  if (winch[1] > 0) return 1;
+  return 0;
+}
+// 按 chance 的概率给一次配件奖励：优先未拥有配件；都可以升级件（目前是绞盘）重复件；全满后改成金币。
 function unlockRandomPart(progress, events, chance, source) {
   if (nextRandom(progress) >= chance) return null;
-  const missing = PARTS.filter((part) => !progress.parts.owned.includes(part.id));
-  if (!missing.length) {
+  const stock = ensureWinchStock(progress);
+  const owned = progress.parts.owned;
+  const missing = PARTS.filter((part) => !owned.includes(part.id));
+  const winchMaxed = stock[3] > 0;
+  const pool = [...missing];
+  if (owned.includes("winch") && !winchMaxed) pool.push(PART_BY_ID.winch);
+  if (!pool.length) {
     gainCoins(progress, events, PARTS_COMPLETE_COINS, "parts-complete");
     return null;
   }
-  const part = missing[Math.floor(nextRandom(progress) * missing.length)];
-  progress.parts.owned.push(part.id);
+  const part = pool[Math.floor(nextRandom(progress) * pool.length)];
+  if (!owned.includes(part.id)) owned.push(part.id);
+  if (part.kind === "winch") stock[1]++;
   events.push({ type: "part", id: part.id, cn: part.cn, desc: part.desc, source });
   return part.id;
 }
@@ -439,10 +508,22 @@ function lightBeacon(progress, beaconId, context = {}) {
   return { events };
 }
 
-// 用金币买配件。返回 { events } 或 { error }。
+// 用金币买配件。返回 { events } 或 { error }。绞盘可以重复买（合成材料），满级后不可再买。
 function buyPart(progress, partId) {
   const part = PART_BY_ID[partId];
   if (!part) return { error: "没有这件配件" };
+  const stock = ensureWinchStock(progress);
+  if (part.kind === "winch") {
+    if (stock[3] > 0) return { error: "绞盘已经满级" };
+    if (progress.coins < part.price) return { error: "金币不够" };
+    const events = [];
+    progress.coins -= part.price;
+    if (!progress.parts.owned.includes(partId)) progress.parts.owned.push(partId);
+    stock[1]++;
+    events.push({ type: "buy", id: partId, cn: part.cn, price: part.price });
+    events.push(...evaluateAchievements(progress));
+    return { events };
+  }
   if (progress.parts.owned.includes(partId)) return { error: "已经拥有" };
   if (progress.coins < part.price) return { error: "金币不够" };
   const events = [];
@@ -453,12 +534,48 @@ function buyPart(progress, partId) {
   return { events };
 }
 
-// 换上配件。只能换已经拥有的。
+// 两件同阶同种配件合成一件下一阶（初版只有绞盘可升级）。必成，不花金币。
+function mergePart(progress, partId, fromTier) {
+  const part = PART_BY_ID[partId];
+  if (!part) return { error: "没有这件配件" };
+  if (part.kind !== "winch") return { error: "这件配件不能合成" };
+  const tier = Number(fromTier) || 1;
+  if (tier < 1 || tier >= 3) return { error: "只能合成到三阶" };
+  const stock = ensureWinchStock(progress);
+  if (stock[tier] < 2) return { error: "同阶配件不够两件" };
+  const events = [];
+  stock[tier] -= 2;
+  stock[tier + 1] += 1;
+  events.push({ type: "merge", id: partId, cn: part.cn, fromTier: tier, toTier: tier + 1 });
+  return { events };
+}
+
+// 途中委托：接取（同时只能 1 个进行中，接后不能放弃）与完成（发金币、计数、成就）。
+function acceptCommission(progress, encounterId) {
+  const tasks = progress.tasks || (progress.tasks = { active: null, completed: [] });
+  if (tasks.active) return { error: "先完成手头的委托" };
+  if (tasks.completed.includes(encounterId)) return { error: "这个委托已经完成" };
+  tasks.active = encounterId;
+  return { events: [{ type: "commission-accept", id: encounterId }] };
+}
+function completeCommission(progress, encounterId, reward = 80) {
+  const tasks = progress.tasks || (progress.tasks = { active: null, completed: [] });
+  if (tasks.active !== encounterId) return { error: "没有这个进行中的委托" };
+  tasks.active = null;
+  if (!tasks.completed.includes(encounterId)) tasks.completed.push(encounterId);
+  progress.stats.commissions = (progress.stats.commissions || 0) + 1;
+  const events = [{ type: "commission", id: encounterId, reward }];
+  gainCoins(progress, events, reward, "commission");
+  events.push(...evaluateAchievements(progress));
+  return { events };
+}
+
+// 换上配件。只能换已经拥有的。绞盘为自动装备（有库存即启用最高阶）。
 function equipPart(progress, partId) {
   const part = PART_BY_ID[partId];
   if (!part || !progress.parts.owned.includes(partId)) return { error: "还没有这件配件" };
   if (part.kind === "tires") progress.parts.tires = partId;
-  else progress.parts.snorkel = true;
+  else if (part.kind === "snorkel") progress.parts.snorkel = true;
   return { events: [{ type: "equip", id: partId, cn: part.cn }] };
 }
 

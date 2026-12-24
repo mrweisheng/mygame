@@ -19,17 +19,44 @@ const REGION_BOUNDS = {
   glacier: { x0: -1024, x1: 1024, z0: 2048, z1: 4608 },
   plains: { x0: -3072, x1: -1024, z0: -512, z1: 2048 },
 };
+const WORLD_BOUNDS = { x0: -3072, x1: 1024, z0: -512, z1: 4608 };
 
 // 开局时地图上唯一显影的范围：出发点周围。
 const START_ZONE = { x: -2.6, z: -0.6, radius: 240 };
+
+// 雷达与交互距离（米）：普通打卡点 / 极光信标。改这里会同时影响探显、识别和触发提示。
+const SITE_RADII = {
+  point: { interact: 40, detect: 550, identify: 200 },
+  beacon: { interact: 30, detect: 1000, identify: 400 },
+};
 
 // 阶段 2 新加的两处打卡点在世界里的样子。原版六处地标的朝向和范围沿用 landmarks 表。
 const SITE_LAYOUT = {
   lake: { yaw: 0.6, radius: 60, desc: "风停的那一天，整片天空落进湖里，再没有起来。" },
   convoy: { yaw: -0.5, radius: 48, desc: "三辆卡车在暴雪里排成一列，等一个没有来的春天。" },
+  // 山地冰川
+  "glacier-lake": { yaw: 0.3, radius: 44, desc: "冰舌融水在冰斗里结了青灰色的湖，风一过就起细纹。" },
+  "ice-tongue": { yaw: -0.8, radius: 44, desc: "冰川从垭口垂到谷底，断面上满是压了几千年的蓝。" },
+  "snow-col": { yaw: 0.1, radius: 46, desc: "两侧雪峰之间的风口，翻过去就是另一片山。" },
+  "cable-station": { yaw: 0.7, radius: 40, desc: "缆车停在半空，站房里的旧灯还偶尔亮一下。" },
+  "old-camp": { yaw: -0.4, radius: 40, desc: "半埋进雪里的旧帐篷和观测箱，记录本已经冻在一起。" },
+  icefall: { yaw: 0.5, radius: 42, desc: "冰瀑下的陡坡，冰爪不牢就只能看着它发亮。" },
+  "scree-ridge": { yaw: -0.7, radius: 42, desc: "碎石一直铺到刀刃般的山脊，轮子很难找到咬合点。" },
+  crevasses: { yaw: 0.2, radius: 42, desc: "被雪桥盖住的裂缝群，走错一步就得靠绞盘。" },
+  // 砂砾平原
+  "braided-river": { yaw: -0.2, radius: 46, desc: "融水在砾石上分出十几股细流，又在下游重新汇合。" },
+  "whale-bones": { yaw: 0.8, radius: 44, desc: "一具鲸骨横在赭色滩地上，肋骨像一排风化的拱。" },
+  "ochre-mesa": { yaw: 0.4, radius: 46, desc: "风把砂砾台地削成层叠的矮墙，夕阳下整片发红。" },
+  "sunken-station": { yaw: -0.5, radius: 40, desc: "地基被融冻层一点一点吞没，只剩风向标还站着。" },
+  "ancient-camp": { yaw: 0.3, radius: 40, desc: "石圈和旧木桩围着最后一点炭灰，像是很久没人回来过。" },
+  "mine-cart": { yaw: -0.8, radius: 38, desc: "废弃的矿斗翻倒在干河床边，轮轴早被砂砾磨住。" },
+  "soft-dunes": { yaw: 0.6, radius: 42, desc: "松软的砂砾丘看着平缓，油门一重就往下陷。" },
+  "dry-bed": { yaw: -0.3, radius: 42, desc: "干涸的河床铺满拳头大的碎石，车一过就左右乱弹。" },
 };
 const BEACON_LAYOUT = {
   "beacon-tundra": { yaw: 0.2, radius: 34, desc: "灯阵亮起，一道光柱升上天空。这张测绘图上，第一次有了坐标。" },
+  "beacon-glacier": { yaw: 0.1, radius: 34, desc: "冰川上的灯阵亮起，蓝白色的光柱穿过雪峰之间的风口。" },
+  "beacon-plains": { yaw: -0.3, radius: 34, desc: "平原上的灯阵亮起，暖橙色光柱照在砾石与鲸骨之间。" },
 };
 
 let mapSitesCache = null;
@@ -52,6 +79,9 @@ function getMapSites() {
       z: point.z,
       yaw: landmark ? landmark.yaw : layout.yaw,
       radius: landmark ? landmark.radius : layout.radius,
+      interactRadius: SITE_RADII.point.interact,
+      detectRadius: SITE_RADII.point.detect,
+      identifyRadius: SITE_RADII.point.identify,
       desc: landmark ? landmark.desc : layout.desc,
       landmark: point.landmark || null,
     });
@@ -69,6 +99,9 @@ function getMapSites() {
       z: beacon.z,
       yaw: layout.yaw,
       radius: layout.radius,
+      interactRadius: SITE_RADII.beacon.interact,
+      detectRadius: SITE_RADII.beacon.detect,
+      identifyRadius: SITE_RADII.beacon.identify,
       desc: layout.desc,
       landmark: null,
     });
